@@ -11,6 +11,8 @@ import { dateTime, phone } from '@/lib/format'
 import type { WhatsAppStatus } from '@/lib/types'
 
 type Command = 'connect' | 'disconnect' | 'reconnect' | 'logout'
+
+const PROVIDER_LABEL: Record<string, string> = { waha: 'WAHA (Docker)', neonize: 'Neonize', meta: 'Meta Cloud API' }
 type AutomationAction = 'enable' | 'disable' | 'pause' | 'resume'
 
 export default function WhatsApp() {
@@ -45,23 +47,28 @@ export default function WhatsApp() {
     <>
       <PageHeader title="WhatsApp" description="Connection, automation and test messages." />
 
-      {s.provider === 'neonize' && (
+      {s.provider !== 'meta' && (
         <p className="cs-callout mb-6">
-          <strong>Unofficial integration.</strong> Neonize links to WhatsApp the way WhatsApp Web does. WhatsApp can restrict or ban numbers
+          <strong>Unofficial integration.</strong> {PROVIDER_LABEL[s.provider] ?? s.provider} links to WhatsApp the way WhatsApp Web does. WhatsApp can restrict or ban numbers
           that use unofficial clients for automated messages. Use a dedicated number, message only tenants who agreed to it, and keep
           volumes low. Move to the official Meta Cloud API for production.
         </p>
       )}
-      {!s.worker_online && s.provider === 'neonize' && (
+      {!s.worker_online && s.provider !== 'meta' && (
         <p className="cs-callout cs-tone-danger mb-6">
           The WhatsApp worker isn't running. Start it with <code>python manage.py run_whatsapp_worker</code>. Queued messages wait until it runs.
+        </p>
+      )}
+      {s.worker_online && s.provider === 'waha' && s.last_error.startsWith('WAHA not reachable') && (
+        <p className="cs-callout cs-tone-danger mb-6">
+          The WAHA container isn't running. Start it with <code>docker compose up -d waha</code>. Queued messages wait until it's back.
         </p>
       )}
 
       <div className="mb-6 grid gap-6 lg:grid-cols-2">
         <Card title="Connection" actions={<ConnectionBadge status={s.status} label={s.status_label} />}>
           <dl className="grid grid-cols-[150px_1fr] gap-y-2">
-            <dt className="cs-muted">Provider</dt><dd>{s.provider}</dd>
+            <dt className="cs-muted">Provider</dt><dd>{PROVIDER_LABEL[s.provider] ?? s.provider}</dd>
             <dt className="cs-muted">Linked number</dt><dd className="cs-num">{s.phone_number ? phone(s.phone_number) : '-'}{s.push_name && <span className="cs-caption"> · {s.push_name}</span>}</dd>
             <dt className="cs-muted">Last connected</dt><dd>{dateTime(s.last_connected_at)}</dd>
             <dt className="cs-muted">Last disconnected</dt><dd>{dateTime(s.last_disconnected_at)}</dd>

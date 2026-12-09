@@ -4,6 +4,7 @@ from .base import WhatsAppProvider
 
 _REGISTRY = {
     "neonize": "integrations.whatsapp.providers.neonize_provider.NeonizeProvider",
+    "waha": "integrations.whatsapp.providers.waha_provider.WahaProvider",
     "meta": "integrations.whatsapp.providers.meta_provider.MetaCloudProvider",
 }
 

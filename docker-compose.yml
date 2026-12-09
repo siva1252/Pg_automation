@@ -6,6 +6,8 @@ x-app: &app
   environment:
     REDIS_URL: redis://redis:6379/0
     CELERY_BROKER_URL: redis://redis:6379/1
+    WAHA_URL: http://waha:3000
+    WAHA_WEBHOOK_URL: http://web:8000/api/whatsapp/webhook/waha/
   depends_on: [redis]
   restart: unless-stopped
 
@@ -29,7 +31,28 @@ services:
     <<: *app
     command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
 
-  # Exactly ONE replica. The session volume keeps the WhatsApp login across restarts.
+  # WAHA: holds the WhatsApp connection (engine GOWS: no browser, light).
+  # Only needed with WHATSAPP_PROVIDER=waha. Locally, run just this one:  docker compose up -d waha
+  # The session volume keeps the WhatsApp login across restarts. Port bound to this machine only.
+  waha:
+    image: devlikeapro/waha:gows
+    environment:
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WAHA_API_KEY: ${WAHA_API_KEY:?set WAHA_API_KEY in .env}
+      WAHA_DASHBOARD_USERNAME: ${WAHA_DASHBOARD_USERNAME:-admin}
+      WAHA_DASHBOARD_PASSWORD: ${WAHA_DASHBOARD_PASSWORD:?set WAHA_DASHBOARD_PASSWORD in .env}
+      WHATSAPP_SWAGGER_USERNAME: ${WAHA_DASHBOARD_USERNAME:-admin}
+      WHATSAPP_SWAGGER_PASSWORD: ${WAHA_DASHBOARD_PASSWORD}
+      WAHA_PRINT_QR: "False"          # the QR is shown in our dashboard, not in logs
+      WAHA_LOG_LEVEL: info
+      TZ: ${TIME_ZONE:-Asia/Kolkata}
+    volumes: [waha_sessions:/app/.sessions]
+    ports: ["127.0.0.1:3000:3000"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    restart: unless-stopped
+
+  # Exactly ONE replica. Sends queued messages, rate limited, for neonize or waha.
+  # (For neonize the session volume keeps the WhatsApp login across restarts.)
   whatsapp_worker:
     <<: *app
     command: python manage.py run_whatsapp_worker
@@ -49,5 +72,6 @@ services:
 
 volumes:
   redis_data:
+  waha_sessions:
   whatsapp_session:
   pg_data:

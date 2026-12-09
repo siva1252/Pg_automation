@@ -2,16 +2,29 @@
 
 ## 1. Which provider, now and later
 
-| Option | Fits today's demo? | Fits the Meta future? | Verdict |
+| Option | Fits today? | Fits the Meta future? | Verdict |
 |---|---|---|---|
-| **Neonize** (Python wrapper of Go `whatsmeow`) | Yes. One `pip install`, no Node or extra service, QR login, receives messages and delivery/read receipts. | No, it only does QR (unofficial) login. | **Used now.** |
-| WAHA (Docker HTTP API) | Yes. Simple REST plus webhooks. | No, also unofficial. | Good alternative, but it adds a heavier container and changes nothing about ban risk. |
-| go-whatsapp-web-multidevice | Yes. Light Go REST binary. | No, unofficial. | Same trade-off as WAHA. |
+| **WAHA** (self-hosted Docker HTTP API, engine GOWS) | Yes. REST to send, signed webhooks to receive, QR login, delivery/read acks, own dashboard. | Same shape (HTTP send + webhook), so the switch is small. | **Used now** (`WHATSAPP_PROVIDER=waha`). |
+| **Neonize** (Python wrapper of Go `whatsmeow`) | Yes. No extra container. | No. | **Backup** (`WHATSAPP_PROVIDER=neonize`). |
 | **pywa** (official Meta Cloud API) | No, there's no QR login for a personal number. | Yes. | **Use it when migrating** (or plain `requests`). |
 
-Neonize, WAHA and go-whatsapp all use the same unofficial "linked device" mechanism, so they carry the
-same risk. Neonize keeps the stack smallest, and the provider abstraction means it can later be swapped
-for pywa (Meta) without touching business logic.
+WAHA and Neonize both use the unofficial "linked device" mechanism, so **the ban risk is the same**.
+WAHA was chosen because the WhatsApp connection lives in its own container: restarting or crashing
+Django/Celery/the worker never drops the session, login and reconnects are WAHA's job, and its
+HTTP + webhook design matches Meta's.
+
+### WAHA setup
+- `docker compose up -d waha` (image `devlikeapro/waha:gows`, port bound to 127.0.0.1:3000, session in the
+  `waha_sessions` volume, `restart: unless-stopped`).
+- `.env`: `WAHA_URL`, `WAHA_API_KEY` (sent as `X-Api-Key`), `WAHA_SESSION=default`,
+  `WAHA_WEBHOOK_URL` (how the container reaches Django: `host.docker.internal` locally, `web` in compose),
+  `WAHA_WEBHOOK_SECRET` (HMAC-SHA512 signature, header `X-Webhook-Hmac`), dashboard login.
+- The worker creates/updates the session itself with the webhook (events `message`, `message.ack`,
+  `session.status`) and ignores groups, channels, status and broadcasts.
+- Sending still goes through the single worker, one message at a time with the gap + jitter.
+- A device unlinked from the phone becomes **Logged out**, the admin is notified, and no QR is shown until
+  the admin presses Connect. A stopped session of an already-linked device is restarted automatically.
+- If WAHA is down, messages stay queued (never failed) and the dashboard says so.
 
 ### Meta Cloud API: "free" vs "subscription"
 - **Meta itself has no subscription.** The Cloud API (hosted by Meta) costs nothing to access; you pay
@@ -36,10 +49,10 @@ for pywa (Meta) without touching business logic.
                             │
             provider.dispatch_mode
           ┌─────────────────┴───────────────────┐
-     "worker" (Neonize)                    "direct" (Meta, later)
+     "worker" (WAHA, Neonize)              "direct" (Meta, later)
    Redis list wa:outbox                 Celery task send_outbound_message
           │                                     │
-   run_whatsapp_worker  ◄──── one process, owns the Neonize session
+   run_whatsapp_worker  ◄──── one process, the only sender (WAHA: HTTP; Neonize: owns the session)
      claim → eligibility re-check → render → send (rate limited) → SENT/FAILED/UNCERTAIN
      events: QR, connected, disconnected, logged out, ban, message, receipt
           │ incoming message

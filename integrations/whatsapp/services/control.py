@@ -1,4 +1,5 @@
 """Admin-facing operations shared by the dashboard views and the REST API."""
+import io
 from datetime import timedelta
 
 import segno
@@ -11,6 +12,7 @@ from apps.reminders.models import AutomationSettings
 
 from .. import bus
 from ..models import ConnectionStatus, MessageType, WhatsAppConnection
+from ..providers import get_provider
 from .whatsapp_service import enqueue, stats
 
 WORKER_STALE_AFTER = timedelta(seconds=35)
@@ -23,7 +25,8 @@ class ControlError(Exception):
 def connection_snapshot() -> dict:
     conn = WhatsAppConnection.load()
     worker_online = bool(conn.last_heartbeat_at and timezone.now() - conn.last_heartbeat_at < WORKER_STALE_AFTER)
-    status = conn.status if worker_online or settings.WHATSAPP_PROVIDER != "neonize" else ConnectionStatus.WORKER_OFFLINE
+    needs_worker = get_provider().dispatch_mode == "worker"
+    status = conn.status if worker_online or not needs_worker else ConnectionStatus.WORKER_OFFLINE
     qr_available = False
     if status == ConnectionStatus.AWAITING_QR:
         try:
@@ -33,7 +36,7 @@ def connection_snapshot() -> dict:
     s = stats()
     cfg = AutomationSettings.load()
     return {
-        "provider": conn.provider or settings.WHATSAPP_PROVIDER,
+        "provider": settings.WHATSAPP_PROVIDER,
         "status": status,
         "status_label": ConnectionStatus(status).label,
         "desired_state": conn.desired_state,
@@ -61,12 +64,17 @@ def qr_svg() -> str | None:
     code = bus.get_qr()
     if not code:
         return None
-    return segno.make_qr(code, error="m").svg_inline(scale=6, border=2)
+    # A standalone SVG (with xmlns) is required: the dashboard loads it through an <img> tag,
+    # and browsers refuse to render an SVG file without the namespace (svg_inline() omits it).
+    buf = io.BytesIO()
+    segno.make_qr(code, error="m").save(buf, kind="svg", scale=6, border=2, xmldecl=False, svgclass=None,
+                                        lineclass=None, dark="#000", light="#fff")
+    return buf.getvalue().decode()
 
 
 def send_command(command: str, user) -> None:
-    if settings.WHATSAPP_PROVIDER != "neonize":
-        raise ControlError("Connection controls apply to the Neonize provider only.")
+    if get_provider().dispatch_mode != "worker":
+        raise ControlError("Connection controls apply to the Neonize and WAHA providers only.")
     try:
         bus.push_control(command)
     except Exception as exc:  # noqa: BLE001

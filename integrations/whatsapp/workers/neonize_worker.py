@@ -2,69 +2,54 @@
 
 Run exactly one:  python manage.py run_whatsapp_worker
 
-Responsibilities
-- owns the single Neonize client (a Redis lock prevents a second worker using the same session)
+Responsibilities (the shared queue / lock / rate limit live in workers/base.py)
+- owns the single Neonize client
 - reuses the saved session on start; asks for a QR only when an admin presses Connect and there is no session
 - supervises the connection and reconnects with exponential backoff
 - executes admin commands (connect / disconnect / reconnect / logout) received over Redis
-- sends queued outbound messages, rate-limited, after re-checking eligibility
-- writes a heartbeat so the dashboard can tell when the worker is down
 """
 from __future__ import annotations
 
-import collections
-import json
 import logging
-import random
-import signal
 import threading
 import time
 
-from django.conf import settings
-from django.db import close_old_connections
 from django.utils import timezone
-
-from apps.core.services import audit
 
 from .. import bus
 from ..events import neonize_events
-from ..models import ConnectionStatus, WhatsAppConnection
+from ..models import ConnectionStatus
 from ..providers.neonize_provider import NeonizeProvider, has_saved_session, session_db_path
-from ..services import whatsapp_service
+from .base import BaseWhatsAppWorker
 
 logger = logging.getLogger("whatsapp.worker")
 
-HEARTBEAT_SECONDS = 10
-SWEEP_SECONDS = 30
 BACKOFF_START, BACKOFF_MAX = 5, 300
 QR_GIVE_UP_SECONDS = 90   # no fresh QR for this long while pairing -> give up until admin retries
 # Statuses after which we must NOT auto-reconnect; an admin has to act.
 NO_AUTO_RECONNECT = {ConnectionStatus.LOGGED_OUT, ConnectionStatus.CONFLICT, ConnectionStatus.BANNED}
 
 
-class NeonizeWorker:
+class NeonizeWorker(BaseWhatsAppWorker):
+    provider_name = "neonize"
+
     def __init__(self):
-        self.identity = bus.worker_identity()
-        self.provider = NeonizeProvider()
-        self.stop_event = threading.Event()
+        super().__init__()
+        self._provider = NeonizeProvider()
         self._stop_client_requested = threading.Event()
         self._all_clients = []          # keep every client referenced (see _start_client)
-        self.queue: collections.deque[int] = collections.deque()
-        self.queued: set[int] = set()
         self.backoff = BACKOFF_START
         self.next_connect_at = 0.0
-        self.next_send_at = 0.0
         self.pairing = False
         self.last_qr_at = 0.0
         self._handlers = []
 
-    # ------------------------------------------------------------------ helpers
-    def _conn(self) -> WhatsAppConnection:
-        return WhatsAppConnection.load()
+    @property
+    def provider(self):
+        return self._provider
 
-    def _set(self, **fields):
-        WhatsAppConnection.load()
-        WhatsAppConnection.objects.filter(pk=1).update(updated_at=timezone.now(), **fields)
+    def is_connected(self) -> bool:
+        return self.provider.get_connection_status().status == "CONNECTED"
 
     def on_connected(self):
         self.backoff = BACKOFF_START
@@ -72,6 +57,18 @@ class NeonizeWorker:
     def request_stop_client(self):
         """Called from event threads; the main loop does the actual stop."""
         self._stop_client_requested.set()
+
+    def startup(self):
+        conn = self._conn()
+        self._set(has_session=has_saved_session(), status=ConnectionStatus.DISCONNECTED)
+        if conn.desired_state == "CONNECTED" and has_saved_session():
+            self._start_client()        # session reuse: no QR needed
+        elif not has_saved_session():
+            logger.info("No WhatsApp session yet. Press 'Connect' in the dashboard to show a QR code.")
+
+    def shutdown(self):
+        if self.provider.is_running():
+            self.provider.disconnect()
 
     # ------------------------------------------------------------------ client lifecycle
     def _start_client(self):
@@ -113,13 +110,7 @@ class NeonizeWorker:
                   desired_state="DISCONNECTED", last_disconnected_at=timezone.now())
 
     # ------------------------------------------------------------------ commands
-    def _handle_command(self, raw: str):
-        try:
-            cmd = json.loads(raw).get("command")
-        except (ValueError, AttributeError):
-            return
-        logger.info("Admin command: %s", cmd)
-        audit(f"whatsapp.command.{cmd}", actor_type="whatsapp_worker")
+    def handle_command(self, cmd: str):
         if cmd == "connect":
             self._set(desired_state="CONNECTED")
             if self._conn().status in NO_AUTO_RECONNECT:
@@ -139,7 +130,7 @@ class NeonizeWorker:
             self._logout()
 
     # ------------------------------------------------------------------ supervision
-    def _supervise(self):
+    def supervise(self):
         if self._stop_client_requested.is_set():
             self._stop_client_requested.clear()
             self._stop_client(status=self._conn().status)
@@ -161,7 +152,7 @@ class NeonizeWorker:
             self.backoff = min(self.backoff * 2, BACKOFF_MAX)
             self._start_client()
 
-    def _heartbeat(self):
+    def heartbeat(self):
         fields = {"last_heartbeat_at": timezone.now(), "has_session": has_saved_session()}
         info = self.provider.get_connection_status()
         conn = self._conn()
@@ -173,91 +164,3 @@ class NeonizeWorker:
         elif conn.status == ConnectionStatus.WORKER_OFFLINE:
             fields.update(status=ConnectionStatus.DISCONNECTED)
         self._set(**fields)
-
-    # ------------------------------------------------------------------ outbox
-    def _enqueue_ids(self, ids):
-        for i in ids:
-            i = int(i)
-            if i not in self.queued:
-                self.queued.add(i)
-                self.queue.append(i)
-
-    def _send_next(self):
-        if not self.queue or time.monotonic() < self.next_send_at:
-            return
-        if self.provider.get_connection_status().status != "CONNECTED":
-            return  # keep queued; nothing is lost or failed while disconnected
-        msg_id = self.queue.popleft()
-        self.queued.discard(msg_id)
-        result = whatsapp_service.process_outbound(msg_id, self.provider)
-        if result is not None:
-            # Gap between real sends lowers the risk of WhatsApp flagging the number as a bot.
-            gap = settings.WHATSAPP_SEND_MIN_INTERVAL_SECONDS + random.uniform(0, settings.WHATSAPP_SEND_JITTER_SECONDS)
-            self.next_send_at = time.monotonic() + gap
-
-    # ------------------------------------------------------------------ main loop
-    def run(self) -> int:
-        # A crashed worker's lock expires after LOCK_TTL_SECONDS; wait that long before giving up,
-        # so a quick restart (Docker, systemd, a crash) doesn't fail.
-        deadline = time.monotonic() + bus.LOCK_TTL_SECONDS + 5
-        while not bus.acquire_worker_lock(self.identity):
-            if time.monotonic() > deadline:
-                logger.error("Another WhatsApp worker is already running (lock held). Exiting.")
-                return 1
-            logger.info("Waiting for the WhatsApp worker lock (another worker may still be running)...")
-            time.sleep(5)
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(sig, lambda *_: self.stop_event.set())
-
-        recovered = whatsapp_service.recover_stale_processing()
-        if recovered:
-            logger.warning("%s message(s) were mid-send when the worker last stopped; marked UNCERTAIN", recovered)
-
-        conn = self._conn()
-        self._set(provider="neonize", has_session=has_saved_session(), status=ConnectionStatus.DISCONNECTED,
-                  last_heartbeat_at=timezone.now())
-        if conn.desired_state == "CONNECTED" and has_saved_session():
-            self._start_client()        # session reuse: no QR needed
-        elif not has_saved_session():
-            logger.info("No WhatsApp session yet. Press 'Connect' in the dashboard to show a QR code.")
-
-        last_heartbeat = last_sweep = 0.0
-        try:
-            while not self.stop_event.is_set():
-                close_old_connections()
-                now = time.monotonic()
-                if now - last_heartbeat >= HEARTBEAT_SECONDS:
-                    if not bus.refresh_worker_lock(self.identity):
-                        logger.error("Lost the worker lock; another worker took over. Exiting.")
-                        break
-                    self._heartbeat()
-                    last_heartbeat = now
-                if now - last_sweep >= SWEEP_SECONDS:
-                    self._enqueue_ids(whatsapp_service.due_message_ids())
-                    last_sweep = now
-
-                try:
-                    item = bus.r().blpop([bus.CONTROL_KEY, bus.OUTBOX_KEY], timeout=1)
-                except Exception:  # noqa: BLE001 - Redis blip: keep running from the DB sweep
-                    logger.warning("Redis unavailable; retrying")
-                    self.stop_event.wait(2)
-                    item = None
-                if item:
-                    key, value = item
-                    if key == bus.CONTROL_KEY:
-                        self._handle_command(value)
-                    else:
-                        self._enqueue_ids([value])
-
-                self._supervise()
-                self._send_next()
-        finally:
-            logger.info("WhatsApp worker shutting down")
-            try:
-                if self.provider.is_running():
-                    self.provider.disconnect()
-            finally:
-                self._set(status=ConnectionStatus.WORKER_OFFLINE, last_disconnected_at=timezone.now())
-                bus.clear_qr()
-                bus.release_worker_lock(self.identity)
-        return 0

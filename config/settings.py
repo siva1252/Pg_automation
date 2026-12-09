@@ -178,6 +178,22 @@ WHATSAPP_SEND_JITTER_SECONDS = env.float("WHATSAPP_SEND_JITTER_SECONDS", default
 WHATSAPP_MAX_BACKLOG_HOURS = env.int("WHATSAPP_MAX_BACKLOG_HOURS", default=12)
 WHATSAPP_MAX_RETRIES = env.int("WHATSAPP_MAX_RETRIES", default=3)
 
+# WAHA (self-hosted WhatsApp HTTP API in Docker). Used when WHATSAPP_PROVIDER=waha.
+WAHA_URL = env("WAHA_URL", default="http://127.0.0.1:3000")
+WAHA_API_KEY = env("WAHA_API_KEY", default="")
+WAHA_SESSION = env("WAHA_SESSION", default="default")
+# Where WAHA posts events. From inside Docker, 127.0.0.1 is the container itself:
+# use host.docker.internal (Django on this PC) or the compose service name (web).
+WAHA_WEBHOOK_URL = env("WAHA_WEBHOOK_URL", default="")
+WAHA_WEBHOOK_SECRET = env("WAHA_WEBHOOK_SECRET", default="")
+WAHA_TIMEOUT_SECONDS = env.float("WAHA_TIMEOUT_SECONDS", default=30)
+if WAHA_WEBHOOK_URL:
+    # WAHA calls Django by this host name (host.docker.internal / web): accept it.
+    from urllib.parse import urlparse as _urlparse
+    _hook_host = _urlparse(WAHA_WEBHOOK_URL).hostname
+    if _hook_host and _hook_host not in ALLOWED_HOSTS and "*" not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_hook_host)
+
 # Meta Cloud API (future). Read lazily by the Meta provider only; never required for Neonize.
 META_ACCESS_TOKEN = env("META_ACCESS_TOKEN", default="")
 META_PHONE_NUMBER_ID = env("META_PHONE_NUMBER_ID", default="")

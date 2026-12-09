@@ -1,4 +1,10 @@
-from django.http import HttpResponse
+import json
+import logging
+
+from django.conf import settings
+from django.http import HttpResponse, JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
 from django.shortcuts import get_object_or_404
 from django.views.decorators.cache import never_cache
 from rest_framework import status
@@ -9,7 +15,9 @@ from rest_framework.response import Response
 from apps.rentals.models import RentRecord, Tenant
 
 from . import serializers as s
-from .services import control
+from .services import control, waha_webhook
+
+logger = logging.getLogger(__name__)
 
 
 def _bad(exc):
@@ -80,5 +88,25 @@ def automation(request):
 @permission_classes([AllowAny])
 def meta_webhook(request):
     """Reserved URL for the future Meta Cloud API webhook (verification + events)."""
-    return Response({"detail": "Meta Cloud API webhook is not enabled. WHATSAPP_PROVIDER is neonize."},
-                    status=status.HTTP_501_NOT_IMPLEMENTED)
+    return Response({"detail": f"Meta Cloud API webhook is not enabled. WHATSAPP_PROVIDER is "
+                               f"{settings.WHATSAPP_PROVIDER}."}, status=status.HTTP_501_NOT_IMPLEMENTED)
+
+
+@csrf_exempt
+@require_POST
+def waha_webhook_view(request):
+    """Events from the WAHA container. Authenticated by HMAC, not by a login session."""
+    if settings.WHATSAPP_PROVIDER != "waha":
+        return JsonResponse({"detail": "WAHA is not the active provider."}, status=404)
+    if not settings.WAHA_WEBHOOK_SECRET:
+        logger.error("WAHA webhook called but WAHA_WEBHOOK_SECRET is not set; rejecting")
+        return JsonResponse({"detail": "Webhook secret not configured."}, status=503)
+    if not waha_webhook.signature_ok(request.body, request.headers.get("X-Webhook-Hmac")):
+        logger.warning("WAHA webhook with a missing or wrong signature rejected")
+        return JsonResponse({"detail": "Bad signature."}, status=403)
+    try:
+        body = json.loads(request.body)
+    except ValueError:
+        return JsonResponse({"detail": "Invalid JSON."}, status=400)
+    note = waha_webhook.handle_event(body if isinstance(body, dict) else {})
+    return JsonResponse({"ok": True, "note": note})

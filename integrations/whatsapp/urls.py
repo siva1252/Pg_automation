@@ -11,5 +11,6 @@ urlpatterns = [
     path("test-message/", views.test_message, name="test_message"),
     path("send/", views.manual_message, name="send"),
     path("automation/", views.automation, name="automation"),
+    path("webhook/waha/", views.waha_webhook_view, name="waha_webhook"),
     path("webhook/meta/", views.meta_webhook, name="meta_webhook"),
 ]

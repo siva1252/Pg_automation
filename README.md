@@ -2,8 +2,8 @@
 
 Django + Celery + Redis + PostgreSQL app that tracks monthly PG rent, sends WhatsApp reminders,
 understands tenant replies ("1 Already Paid" / "2 Need More Time" + promised date), and lets an admin
-verify payments. WhatsApp runs through **Neonize** today (unofficial, demo only), behind a provider
-interface ready for the **official Meta Cloud API**. Design, risks and the migration steps are in
+verify payments. WhatsApp runs through **WAHA** (a self-hosted Docker container, unofficial) today, with
+**Neonize** as a backup, behind a provider interface ready for the **official Meta Cloud API**. Design, risks and the migration steps are in
 [docs/WHATSAPP.md](docs/WHATSAPP.md).
 
 ## Processes
@@ -14,10 +14,14 @@ interface ready for the **official Meta Cloud API**. Design, risks and the migra
 | Frontend dev server (hot reload) | `cd frontend; npm run dev` → http://127.0.0.1:5173 | dev only |
 | Celery worker | `celery -A config worker -l info --pool=solo` (Windows) | 1+ |
 | Celery Beat | `celery -A config beat -l info` | **exactly 1** |
-| WhatsApp worker | `python manage.py run_whatsapp_worker` | **exactly 1** (enforced by a Redis lock) |
+| WhatsApp worker | `python manage.py run_whatsapp_worker` (sends queued messages, rate limited) | **exactly 1** (enforced by a Redis lock) |
+| WAHA (WhatsApp connection) | `docker compose up -d waha` → dashboard http://127.0.0.1:3000/dashboard | 1 |
 | Redis | `docker run -d --name pg_rent_redis -p 6390:6379 redis:7-alpine` | 1 |
 
-No browser or WhatsApp Web window is needed. The machine running the WhatsApp worker must stay on and online.
+No browser or WhatsApp Web window is needed. The machine running WAHA and the worker must stay on and online.
+WAHA posts tenant replies and delivery/read ticks to `/api/whatsapp/webhook/waha/`, signed with
+`WAHA_WEBHOOK_SECRET` (HMAC-SHA512); unsigned calls are rejected. To use Neonize instead, set
+`WHATSAPP_PROVIDER=neonize` and restart the worker.
 
 ## Setup (Windows, local)
 
@@ -73,19 +77,20 @@ Everything is done in the React admin. Django admin (`/admin/`) stays only as a 
 .\venv\Scripts\python manage.py test tests
 ```
 87 tests cover outgoing messages, eligibility, scheduling, incoming replies, the rent workflow,
-the Neonize event parser and send classification, and every admin API with its permissions. They use a fake
+the WAHA and Neonize event parsers, the signed WAHA webhook, send classification, and every admin API with its permissions. They use a fake
 provider and never send real WhatsApp messages.
 
 ## Docker
 
-`docker compose up -d --build` builds the frontend and starts web, celery_worker, celery_beat, whatsapp_worker and redis.
+`docker compose up -d --build` builds the frontend and starts web, celery_worker, celery_beat, whatsapp_worker, waha and redis.
+Every service has `restart: unless-stopped`, so everything comes back after a reboot.
 Postgres is expected on the host (set `DB_HOST=host.docker.internal`), or start the bundled one with
-`docker compose --profile db up -d` and `DB_HOST=db`. The WhatsApp session is kept in the
-`whatsapp_session` volume. Never scale `whatsapp_worker` or `celery_beat` above 1.
+`docker compose --profile db up -d` and `DB_HOST=db`. The WhatsApp login is kept in the `waha_sessions`
+volume (WAHA) or `whatsapp_session` (Neonize). Never scale `whatsapp_worker` or `celery_beat` above 1.
 
 ## Environment variables
-See `.env.example`. Secrets live only in `.env` (git-ignored). The `META_*` variables are not needed while
-`WHATSAPP_PROVIDER=neonize`.
+See `.env.example`. Secrets live only in `.env` (git-ignored). The `META_*` variables are only needed for
+`WHATSAPP_PROVIDER=meta`. `WAHA_*` are needed for `waha`.
 
 ## Layout
 ```
@@ -95,9 +100,10 @@ apps/reminders     automation settings, message templates, reminder steps, sched
 apps/api           JSON API for the React admin (session auth + CSRF, admin only)
 frontend/          React admin (Vite, TypeScript, Tailwind; tokens in src/styles/globals.css)
 integrations/whatsapp
-  providers/       base interface, neonize_provider, meta_provider (placeholder)
-  services/        whatsapp_service (outbound), incoming_message_service, message_parser, tenant_matcher, control
-  workers/         neonize_worker (long-running)
+  providers/       base interface, waha_provider, neonize_provider, meta_provider (placeholder)
+  services/        whatsapp_service (outbound), incoming_message_service, message_parser, tenant_matcher, control,
+                   waha_webhook (signed WAHA events)
+  workers/         base (queue, lock, rate limit), waha_worker, neonize_worker
   events/          neonize event handlers
   bus.py           Redis hand-off between Django/Celery and the worker
 ```

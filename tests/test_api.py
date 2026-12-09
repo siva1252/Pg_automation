@@ -273,6 +273,8 @@ class WhatsAppApiTests(ApiCase):
             r = self.api.get("/api/whatsapp/qr.svg")
         self.assertEqual((r.status_code, r["Content-Type"]), (200, "image/svg+xml"))
         self.assertIn("no-store", r["Cache-Control"])
+        # Loaded through <img>: without the SVG namespace the browser shows a broken image.
+        self.assertIn(b'xmlns="http://www.w3.org/2000/svg"', r.content)
 
     def test_automation_switch(self):
         r = self.api.post("/api/whatsapp/automation/", {"action": "pause"}, format="json")
