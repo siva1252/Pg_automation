@@ -1,0 +1,143 @@
+# WhatsApp integration: design, risks and the Meta migration
+
+## 1. Which provider, now and later
+
+| Option | Fits today's demo? | Fits the Meta future? | Verdict |
+|---|---|---|---|
+| **Neonize** (Python wrapper of Go `whatsmeow`) | Yes. One `pip install`, no Node or extra service, QR login, receives messages and delivery/read receipts. | No, it only does QR (unofficial) login. | **Used now.** |
+| WAHA (Docker HTTP API) | Yes. Simple REST plus webhooks. | No, also unofficial. | Good alternative, but it adds a heavier container and changes nothing about ban risk. |
+| go-whatsapp-web-multidevice | Yes. Light Go REST binary. | No, unofficial. | Same trade-off as WAHA. |
+| **pywa** (official Meta Cloud API) | No, there's no QR login for a personal number. | Yes. | **Use it when migrating** (or plain `requests`). |
+
+Neonize, WAHA and go-whatsapp all use the same unofficial "linked device" mechanism, so they carry the
+same risk. Neonize keeps the stack smallest, and the provider abstraction means it can later be swapped
+for pywa (Meta) without touching business logic.
+
+### Meta Cloud API: "free" vs "subscription"
+- **Meta itself has no subscription.** The Cloud API (hosted by Meta) costs nothing to access; you pay
+  **per delivered template message**, by category and country.
+- **The "subscription" plans** (AiSensy, Interakt, WATI and so on) are BSPs (Business Solution Providers).
+  They resell the same API with a dashboard on top and charge a monthly fee plus a markup.
+  This project already has its own dashboard, so **connect directly to Meta's Cloud API (no BSP)**.
+- Rough India figures as of late 2026 (third-party summaries; **check Meta's official rate card**):
+  utility templates ≈ ₹0.115 each, marketing ≈ ₹0.86. Messages a tenant starts, and your replies within
+  24 hours, are cheap or free, but Meta changed these rules on 1 Oct 2026, so check the current rules.
+  Rent reminders are **utility** templates. 50 tenants × about 4 reminders a month is roughly ₹25 a month.
+- You need a Meta Business account, a phone number that is **not** registered on the WhatsApp app,
+  and **pre-approved templates** for any message that opens a conversation (all reminders).
+
+## 2. Architecture
+
+```
+ Dashboard / API (Django) ──┐            ┌── Celery Beat: ticks every few minutes
+                            │            │     dispatch_due_reminders, mark_no_response,
+                            ▼            ▼     daily report, monthly records, inbound sweep
+                 WhatsAppService.enqueue()  ──► OutboundMessage row (PENDING, idempotency key)
+                            │
+            provider.dispatch_mode
+          ┌─────────────────┴───────────────────┐
+     "worker" (Neonize)                    "direct" (Meta, later)
+   Redis list wa:outbox                 Celery task send_outbound_message
+          │                                     │
+   run_whatsapp_worker  ◄──── one process, owns the Neonize session
+     claim → eligibility re-check → render → send (rate limited) → SENT/FAILED/UNCERTAIN
+     events: QR, connected, disconnected, logged out, ban, message, receipt
+          │ incoming message
+          ▼
+   InboundMessage (unique provider id) ─► Celery process_inbound_message ─► parse ─► rent status
+```
+
+Business modules never import Neonize. They call `integrations/whatsapp/services/whatsapp_service.py`.
+
+### Reliability rules built in
+- **No duplicates:** each reminder has a unique `idempotency_key` (`rem:<record>:<step>`), enforced by a
+  DB constraint. A row can only be claimed once (`PENDING → PROCESSING`). Incoming events are unique on the
+  provider message id, and every auto-reply is keyed to the message it answers.
+- **Uncertain sends are never retried automatically.** A timeout or a worker crash mid-send gives
+  `UNCERTAIN`, plus an admin notification. The admin checks the phone and presses *Mark sent* or *Resend*.
+- **Only confirmed failures are retried** (`not connected` and similar), with exponential backoff up to
+  `WHATSAPP_MAX_RETRIES`.
+- **No blind backlog:** right before each send, the worker checks the current rent status, consent,
+  exclusions, global and per-tenant switches, whether the step is still active, and whether the promised
+  date has changed. Messages older than `WHATSAPP_MAX_BACKLOG_HOURS` are skipped.
+- **While disconnected or paused**, messages stay `PENDING`. They are never dropped or marked failed.
+- **Single worker:** a Redis lock stops a second worker from using the same session.
+  A `StreamReplaced` event (session opened elsewhere) stops the worker instead of fighting over it.
+- **DB is the source of truth:** if Redis is lost, the worker re-scans pending rows every 30 seconds and
+  Beat re-processes unprocessed inbound rows.
+- **SENT ≠ DELIVERED:** DELIVERED and READ are set only from WhatsApp receipts.
+- **Rate limiting:** there is a minimum gap between sends, plus random jitter.
+
+## 3. Tenant conversation
+
+| Tenant sends | Result |
+|---|---|
+| `1`, `Already Paid`, `Paid` | Status becomes **Tenant Claims Paid** (never Paid). Queued reminders are cancelled. The admin gets an email and a dashboard notification. The tenant gets an acknowledgement. |
+| `2`, `Need More Time` | Asks for a date (DD-MM-YYYY). Waits `conversation_timeout_hours`. |
+| a valid future date (within `promise_max_days_ahead`) | Status becomes **Payment Promised** and the date is stored. The admin is notified. Promised-date steps take over. |
+| a past, invalid or too-distant date | Asks again. Nothing changes. |
+| `STOP` | Consent is removed and the admin is notified. |
+| anything else | The options are explained (at most once per 10 minutes). Nothing changes. |
+| unknown number | Stored and shown to the admin. **No reply.** |
+| own or group messages | Ignored (prevents loops). |
+
+Only an admin can set **Paid** (enforced in `apps/rentals/services.py`). Marking a month Paid cancels that
+month's pending reminders only. Every change is written to `RentStatusHistory` and `AuditLog`.
+
+## 4. Neonize-specific notes and risks
+- **Unofficial client.** WhatsApp can restrict or ban the number at any time, especially for automated or bulk
+  messages, messages to people who haven't saved the number, or many reports. Nothing here guarantees
+  the account is safe. Use a **dedicated number**, message only tenants who **consented**
+  (`whatsapp_consent`), keep the volume low, and treat Neonize as **demo only**.
+- **Hidden sender IDs (LIDs).** WhatsApp increasingly sends a hidden ID instead of a phone number.
+  The provider uses `SenderAlt` or the stored LID→phone mapping. If neither resolves, the message shows
+  as "unknown sender".
+- **Buttons** are unreliable on non-business linked devices, so options are sent as a numbered list
+  (`1. Already Paid`, `2. Need More Time`). With Meta they become real reply buttons (`PAID` / `MORE_TIME`),
+  which the parser already understands.
+- **Session files** live in `WHATSAPP_SESSION_DIR` (default `var/whatsapp/`, git-ignored). Anyone with this
+  file can act as your WhatsApp account. Keep it private, back it up securely, and never commit it.
+  *Unlink device* in the dashboard logs out and deletes it.
+- **The QR code** is kept only in Redis with a 60-second expiry, served only to staff users, and never logged.
+- **The phone that owns the number** must open WhatsApp at least about every 14 days, or linked devices are
+  logged out.
+
+## 5. Neonize vs Meta: behaviour differences
+
+| | Neonize | Meta Cloud API |
+|---|---|---|
+| Login | QR scan, session file | Permanent access token + Phone Number ID |
+| Process model | One long-running worker | Stateless HTTPS from Celery; webhooks for incoming messages |
+| Starting a conversation | Any text | **Approved template** only (outside the 24-hour window) |
+| Free-form text | Any time | Only within 24 hours of the tenant's last message |
+| Buttons | Numbered text | Native reply buttons |
+| Receipts | delivered/read (whatsmeow `Receipt`) | `sent` / `delivered` / `read` / `failed` webhooks |
+| Incoming | `MessageEv` event | `messages[]` webhook (verify `X-Hub-Signature-256` with the app secret) |
+| Ban risk | Real | Official (quality rating and messaging limits apply instead) |
+
+## 6. Migrating to Meta Cloud API: exact steps
+1. Create a Meta Business account and a WhatsApp Business App. Add a phone number that is not on the
+   WhatsApp app. Create a System User with a permanent token (`whatsapp_business_messaging`,
+   `whatsapp_business_management`).
+2. Create templates in WhatsApp Manager that match `rent_reminder`, `rent_followup`, `promise_reminder` and
+   `promise_followup` (category **Utility**, with quick-reply buttons *Already Paid* / *Need More Time*).
+   After approval, fill in `meta_template_name` / `meta_template_language` on each `MessageTemplate`.
+3. `pip install pywa` and implement `integrations/whatsapp/providers/meta_provider.py`:
+   - `send_text_message` → text message (auto-replies happen inside the 24-hour window);
+   - for automated reminders, send the approved template with body parameters, mapped from
+     `apps/reminders/templating.context_for`;
+   - `send_interactive_message` → reply buttons with ids `PAID` / `MORE_TIME`;
+   - `process_incoming_message(payload)` → `IncomingMessage` (`wa_id` → `from_phone`, button reply id →
+     `button_reply_id`).
+4. Replace the `meta_webhook` placeholder in `integrations/whatsapp/views.py`:
+   GET verifies `hub.verify_token`. POST checks the signature, then
+   `record_incoming()` + `process_inbound_message.delay()` for messages, and
+   `whatsapp_service.apply_status_update()` for statuses. Register
+   `https://<your-domain>/api/whatsapp/webhook/meta/` in the Meta app.
+5. Set `WHATSAPP_PROVIDER=meta` and the `META_*` variables. Stop `run_whatsapp_worker`.
+   Celery workers now send directly (`dispatch_mode = "direct"`).
+6. In `apps/reminders/eligibility.py`, pass the template name and parameters for automated types when the
+   provider is Meta.
+
+Nothing else changes: rent records, tenants, the reminder schedule, follow-ups, reply handling,
+verification, the dashboard, email reports and audit logs are all provider-neutral.

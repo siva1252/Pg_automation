@@ -1,0 +1,10 @@
+Django==6.1.4
+djangorestframework==3.18.3
+django-environ==0.14.0
+psycopg[binary]==3.3.10
+celery[redis]==5.7.0
+redis==8.2.0
+neonize==0.12.4
+segno==1.6.6
+whitenoise==6.12.0
+gunicorn>=23; sys_platform != "win32"

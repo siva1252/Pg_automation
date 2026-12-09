@@ -1,0 +1,13 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.env
+# WhatsApp session data: never commit
+var/
+*.db
+*.sqlite3
+staticfiles/
+.coverage
+frontend/node_modules/
+frontend/dist/

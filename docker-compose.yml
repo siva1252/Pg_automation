@@ -1,0 +1,53 @@
+# Full stack. Postgres runs on the host by default (DB_HOST from .env);
+# inside Docker use host.docker.internal for DB_HOST, or enable the "db" profile.
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/1
+  depends_on: [redis]
+  restart: unless-stopped
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis_data:/data]
+    ports: ["6390:6379"]
+    restart: unless-stopped
+
+  web:
+    <<: *app
+    ports: ["8000:8000"]
+
+  celery_worker:
+    <<: *app
+    command: celery -A config worker -l info --concurrency 2
+
+  celery_beat:
+    <<: *app
+    command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
+
+  # Exactly ONE replica. The session volume keeps the WhatsApp login across restarts.
+  whatsapp_worker:
+    <<: *app
+    command: python manage.py run_whatsapp_worker
+    volumes: [whatsapp_session:/app/var/whatsapp]
+    stop_grace_period: 30s
+    deploy:
+      replicas: 1
+
+  db:
+    profiles: ["db"]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes: [pg_data:/var/lib/postgresql/data]
+
+volumes:
+  redis_data:
+  whatsapp_session:
+  pg_data:

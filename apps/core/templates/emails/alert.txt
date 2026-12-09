@@ -1,0 +1,8 @@
+{% autoescape off %}{{ title }}
+
+{{ body }}
+{% if details %}
+{% for label, value in details %}{{ label }}: {{ value }}
+{% endfor %}{% endif %}
+{{ action_label }}: {{ url }}
+{% endautoescape %}

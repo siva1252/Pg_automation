@@ -1,0 +1,24 @@
+{% load humanize %}{% autoescape off %}PG RENT DAILY REPORT - {{ today|date:"D, d M Y" }}
+
+Collected in {{ month|date:"F" }}: Rs {{ collected|floatformat:0|intcomma }} of Rs {{ expected|floatformat:0|intcomma }} ({{ collected_pct }}%)
+Outstanding (all months): Rs {{ outstanding|floatformat:0|intcomma }}
+WhatsApp: {{ whatsapp.get_status_display }} · Automation: {{ automation }}
+{% for s in action_sections %}
+== {{ s.title|upper }} ({{ s.rows|length }}) ==
+{{ s.hint }}
+{% for row in s.rows %}- {{ row.tenant.name }} | Room {{ row.tenant.room.number }} | +{{ row.tenant.phone }} | Rs {{ row.record.amount|floatformat:0|intcomma }} for {{ row.record.period|date:"M Y" }}
+  {% if s.key == "claims" %}Replied "{{ row.last_reply.text|default:"paid" }}"{% if row.last_reply %} on {{ row.last_reply.received_at|date:"d M H:i" }}{% endif %}, not verified yet{% elif s.key == "promised" %}Promised {{ row.record.promised_date|date:"d M Y" }} ({{ row.note }}){% elif s.key == "no_response" %}{{ row.reminders_sent }} reminder(s) sent, no reply · {{ row.due_text }}{% else %}{{ row.due_text }}{% if not row.reminders_sent %} · no reminder sent yet{% endif %}{% endif %}
+  {{ row.url }}
+{% empty %}Nobody right now.
+{% endfor %}{% endfor %}
+== {{ paid.title|upper }} ({{ paid.rows|length }}) ==
+{% for row in paid.rows %}- {{ row.tenant.name }} Rs {{ row.record.amount|floatformat:0|intcomma }} (verified by {{ row.record.verified_by|default:"-" }} on {{ row.record.verified_at|date:"d M" }})
+{% empty %}No payments verified yet this month.
+{% endfor %}{% if no_consent %}
+== NOT GETTING WHATSAPP REMINDERS ({{ no_consent|length }}) ==
+{% for t in no_consent %}- {{ t.name }} Room {{ t.room.number }} +{{ t.phone }}
+{% endfor %}{% endif %}
+Messages: sent {{ wa_stats.sent }}, received {{ wa_stats.received }}, failed {{ wa_stats.failed }}, needs review {{ wa_stats.uncertain }}
+
+Dashboard: {{ dashboard_url }}
+{% endautoescape %}

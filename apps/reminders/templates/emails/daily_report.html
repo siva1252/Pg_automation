@@ -1,0 +1,149 @@
+{% load humanize %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PG Rent daily report</title>
+</head>
+<body style="margin:0;padding:0;background:{{ c.bg }};font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:{{ c.text }};font-size:14px;line-height:1.5;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{{ c.bg }};">
+<tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:720px;">
+
+  <!-- header -->
+  <tr><td style="padding:0 0 16px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td style="font-size:22px;font-weight:700;">PG Rent daily report</td>
+      <td align="right" style="color:{{ c.muted }};">{{ today|date:"l, d M Y" }}</td>
+    </tr></table>
+  </td></tr>
+
+  <!-- money summary -->
+  <tr><td style="background:{{ c.surface }};border:1px solid {{ c.border }};border-radius:8px;padding:20px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td width="33%" valign="top">
+        <div style="color:{{ c.muted }};font-size:12px;">Collected in {{ month|date:"F" }}</div>
+        <div style="font-size:22px;font-weight:700;">₹{{ collected|floatformat:0|intcomma }}</div>
+        <div style="color:{{ c.muted }};font-size:12px;">{{ collected_pct }}% of ₹{{ expected|floatformat:0|intcomma }}</div>
+      </td>
+      <td width="33%" valign="top">
+        <div style="color:{{ c.muted }};font-size:12px;">Outstanding (all months)</div>
+        <div style="font-size:22px;font-weight:700;color:{{ c.danger.0 }};">₹{{ outstanding|floatformat:0|intcomma }}</div>
+      </td>
+      <td width="34%" valign="top">
+        <div style="color:{{ c.muted }};font-size:12px;">WhatsApp</div>
+        <div style="font-size:15px;font-weight:700;">{{ whatsapp.get_status_display }}</div>
+        <div style="color:{{ c.muted }};font-size:12px;">Automation: {{ automation }}</div>
+      </td>
+    </tr></table>
+    <!-- counts strip -->
+    <table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:16px;"><tr>
+      {% for s in sections %}
+      <td style="padding:0 6px 6px 0;">
+        <a href="#{{ s.key }}" style="display:inline-block;padding:6px 10px;border-radius:999px;background:{{ s.soft }};color:{{ s.color }};font-size:12px;font-weight:700;text-decoration:none;">{{ s.rows|length }} {{ s.short }}</a>
+      </td>
+      {% endfor %}
+    </tr></table>
+  </td></tr>
+
+  {% for s in action_sections %}
+  <tr><td style="height:20px;"></td></tr>
+  <tr><td id="{{ s.key }}" style="background:{{ c.surface }};border:1px solid {{ c.border }};border-left:4px solid {{ s.color }};border-radius:8px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+      <tr><td style="padding:16px 20px 8px;">
+        <div style="font-size:16px;font-weight:700;color:{{ s.color }};">{{ s.title }} ({{ s.rows|length }})</div>
+        <div style="color:{{ c.muted }};font-size:13px;">{{ s.hint }}{% if s.rows %} Total ₹{{ s.total|floatformat:0|intcomma }}.{% endif %}</div>
+      </td></tr>
+      {% if not s.rows %}
+      <tr><td style="padding:4px 20px 16px;color:{{ c.muted }};">Nobody right now.</td></tr>
+      {% else %}
+      <tr><td style="padding:0 8px 8px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+          {% for row in s.rows %}
+          <tr>
+            <td valign="top" style="padding:12px;border-top:1px solid {{ c.border }};">
+              <div style="font-weight:700;">{{ row.tenant.name }}</div>
+              <div style="color:{{ c.muted }};font-size:12px;">Room {{ row.tenant.room.number }} · +{{ row.tenant.phone }}</div>
+            </td>
+            <td valign="top" style="padding:12px;border-top:1px solid {{ c.border }};white-space:nowrap;">
+              <div style="font-weight:700;">₹{{ row.record.amount|floatformat:0|intcomma }}</div>
+              <div style="color:{{ c.muted }};font-size:12px;">{{ row.record.period|date:"M Y" }} · due {{ row.record.due_date|date:"d M" }}</div>
+            </td>
+            <td valign="top" style="padding:12px;border-top:1px solid {{ c.border }};font-size:13px;">
+              {% if s.key == "claims" %}
+                {% if row.last_reply %}<div>Replied <strong>“{{ row.last_reply.text|truncatechars:60 }}”</strong></div>
+                <div style="color:{{ c.muted }};font-size:12px;">{{ row.last_reply.received_at|date:"d M, H:i" }} · not verified yet</div>
+                {% else %}<div>Claims paid · not verified yet</div>{% endif %}
+              {% elif s.key == "promised" %}
+                <div>Promised <strong>{{ row.record.promised_date|date:"d M Y" }}</strong></div>
+                <div style="color:{{ c.muted }};font-size:12px;">{{ row.note }}{% if row.last_reply %} · replied {{ row.last_reply.received_at|date:"d M" }}{% endif %}</div>
+              {% elif s.key == "no_response" %}
+                <div><strong>{{ row.reminders_sent }}</strong> reminder{{ row.reminders_sent|pluralize }} sent, no reply</div>
+                <div style="color:{{ c.muted }};font-size:12px;">{% if row.last_reminder_at %}Last {{ row.last_reminder_at|date:"d M, H:i" }} · {% endif %}{{ row.due_text }}</div>
+              {% else %}
+                <div>{{ row.due_text }}</div>
+                <div style="color:{{ c.muted }};font-size:12px;">{% if row.reminders_sent %}{{ row.reminders_sent }} reminder{{ row.reminders_sent|pluralize }} sent{% else %}No reminder sent yet{% endif %}{% if not row.tenant.whatsapp_consent %} · no WhatsApp consent{% endif %}</div>
+              {% endif %}
+            </td>
+            <td valign="top" align="right" style="padding:12px;border-top:1px solid {{ c.border }};">
+              <a href="{{ row.url }}" style="display:inline-block;padding:6px 12px;border-radius:8px;{% if s.key == 'claims' %}background:{{ c.accent }};color:#ffffff;{% else %}border:1px solid {{ c.border }};color:{{ c.text }};{% endif %}font-size:12px;font-weight:700;text-decoration:none;white-space:nowrap;">{% if s.key == "claims" %}Verify{% else %}Open{% endif %}</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </table>
+      </td></tr>
+      {% endif %}
+    </table>
+  </td></tr>
+  {% endfor %}
+
+  <!-- paid -->
+  <tr><td style="height:20px;"></td></tr>
+  <tr><td id="paid" style="background:{{ c.surface }};border:1px solid {{ c.border }};border-left:4px solid {{ paid.color }};border-radius:8px;padding:16px 20px;">
+    <div style="font-size:16px;font-weight:700;color:{{ paid.color }};">{{ paid.title }} ({{ paid.rows|length }})</div>
+    {% if paid.rows %}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px;border-collapse:collapse;">
+      {% for row in paid.rows %}
+      <tr>
+        <td style="padding:6px 0;border-top:1px solid {{ c.border }};"><strong>{{ row.tenant.name }}</strong> <span style="color:{{ c.muted }};font-size:12px;">Room {{ row.tenant.room.number }}</span></td>
+        <td style="padding:6px 0;border-top:1px solid {{ c.border }};">₹{{ row.record.amount|floatformat:0|intcomma }}</td>
+        <td align="right" style="padding:6px 0;border-top:1px solid {{ c.border }};color:{{ c.muted }};font-size:12px;">Paid {{ row.record.paid_on|default:row.record.verified_at|date:"d M" }}{% if row.record.payment_method %} · {{ row.record.get_payment_method_display }}{% endif %}{% if row.record.payment_reference %} · ref {{ row.record.payment_reference }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}<div style="color:{{ c.muted }};">No payments verified yet this month.</div>{% endif %}
+  </td></tr>
+
+  {% if no_consent %}
+  <tr><td style="height:20px;"></td></tr>
+  <tr><td style="background:{{ c.warning.1 }};border:1px solid {{ c.border }};border-radius:8px;padding:16px 20px;">
+    <div style="font-weight:700;color:{{ c.warning.0 }};">Not getting WhatsApp reminders ({{ no_consent|length }})</div>
+    <div style="color:{{ c.muted }};font-size:13px;margin-bottom:6px;">These tenants have unpaid rent, but reminders are off for them: no consent, excluded, or switched off. Follow up yourself.</div>
+    {% for t in no_consent %}<div>• <strong>{{ t.name }}</strong> <span style="color:{{ c.muted }};font-size:12px;">Room {{ t.room.number }} · +{{ t.phone }}{% if not t.whatsapp_consent %} · no consent{% elif t.excluded_from_reminders %} · excluded{% else %} · reminders off{% endif %}</span></div>{% endfor %}
+    <div style="margin-top:8px;"><a href="{{ tenants_url }}" style="color:{{ c.accent }};font-weight:700;">Manage tenants</a></div>
+  </td></tr>
+  {% endif %}
+
+  <!-- whatsapp health -->
+  <tr><td style="height:20px;"></td></tr>
+  <tr><td style="background:{{ c.surface }};border:1px solid {{ c.border }};border-radius:8px;padding:16px 20px;">
+    <div style="font-size:16px;font-weight:700;">WhatsApp</div>
+    <div style="margin-top:4px;">Status: <strong>{{ whatsapp.get_status_display }}</strong>{% if whatsapp.phone_number %} · +{{ whatsapp.phone_number }}{% endif %} · Automation: <strong>{{ automation }}</strong></div>
+    <div style="color:{{ c.muted }};font-size:13px;">Sent {{ wa_stats.sent }} · received {{ wa_stats.received }} · queued {{ wa_stats.pending }} · failed {{ wa_stats.failed }} · needs review {{ wa_stats.uncertain }}</div>
+    {% if whatsapp.status != "CONNECTED" %}<div style="margin-top:8px;color:{{ c.danger.0 }};font-weight:700;">WhatsApp isn't connected, so reminders are waiting. <a href="{{ whatsapp_url }}" style="color:{{ c.accent }};">Reconnect</a></div>{% endif %}
+    {% if attention_msgs %}
+    <div style="margin-top:10px;font-weight:700;">Messages that need your attention</div>
+    {% for m in attention_msgs %}<div style="font-size:13px;">• {{ m.tenant.name|default:m.to_phone }}: {{ m.get_message_type_display }}, <span style="color:{{ c.danger.0 }};">{{ m.get_status_display }}</span>{% if m.failure_reason %} ({{ m.failure_reason|truncatechars:80 }}){% endif %}</div>{% endfor %}
+    <div style="margin-top:6px;"><a href="{{ messages_url }}" style="color:{{ c.accent }};font-weight:700;">Review messages</a></div>
+    {% endif %}
+  </td></tr>
+
+  <tr><td style="padding:20px 0;text-align:center;">
+    <a href="{{ dashboard_url }}" style="display:inline-block;padding:10px 20px;border-radius:8px;background:{{ c.accent }};color:#ffffff;font-weight:700;text-decoration:none;">Open dashboard</a>
+    <div style="color:{{ c.muted }};font-size:12px;margin-top:12px;">Sent by PG Rent Automation at {{ now|date:"H:i" }}. Change the time or turn this off in Settings → Automation rules.</div>
+  </td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
