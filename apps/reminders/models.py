@@ -21,6 +21,15 @@ class AutomationSettings(models.Model):
     conversation_timeout_hours = models.PositiveIntegerField(
         default=48, help_text="How long we wait for a promised date after the tenant replies '2'."
     )
+    # Daily "please reply" message for tenants who have not answered a reminder.
+    daily_followup_enabled = models.BooleanField(
+        default=True, help_text="Every day, remind tenants with status 'No Response' to reply."
+    )
+    daily_followup_time = models.TimeField(default=time(11, 0))
+    daily_followup_max_days = models.PositiveIntegerField(
+        default=15, help_text="Stop the daily message after this many days for the same month (0 = no limit). "
+                              "Many unanswered messages raise the risk of WhatsApp restricting the number."
+    )
     daily_report_enabled = models.BooleanField(default=True)
     daily_report_time = models.TimeField(default=time(9, 0))
     updated_at = models.DateTimeField(auto_now=True)

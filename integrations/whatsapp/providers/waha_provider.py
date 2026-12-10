@@ -3,6 +3,8 @@
 WAHA runs the WhatsApp connection in its own container (engine GOWS by default),
 so a crash or restart of Django/Celery never drops the WhatsApp session.
 - We send:   HTTP POST {WAHA_URL}/api/sendText  (X-Api-Key header)
+             Reply options go as a WhatsApp poll (POST /api/sendPoll): a normal number
+             can't send buttons, but a poll is tappable and every engine reports votes.
 - We receive: WAHA POSTs events to /api/whatsapp/webhook/waha/, signed with
   HMAC-SHA512 (X-Webhook-Hmac) using WAHA_WEBHOOK_SECRET.
 
@@ -22,11 +24,13 @@ from django.conf import settings
 
 from apps.core.services import normalize_phone
 
-from .base import ConnectionInfo, IncomingMessage, SendOutcome, SendResult, WhatsAppProvider
+from .base import ConnectionInfo, IncomingMessage, SendOutcome, SendResult, WhatsAppProvider, with_numbered_options
 
 logger = logging.getLogger(__name__)
 
-WEBHOOK_EVENTS = ["message", "message.ack", "session.status"]
+WEBHOOK_EVENTS = ["message", "message.ack", "session.status", "poll.vote", "poll.vote.failed"]
+POLL_QUESTION = "Please choose an option:"
+POLL_QUESTION_MAX = 200
 
 # WAHA session status -> our ConnectionStatus
 SESSION_STATUS = {
@@ -190,7 +194,7 @@ class WahaClient:
 class WahaProvider(WhatsAppProvider):
     name = "waha"
     dispatch_mode = "worker"      # one sender process keeps the rate limit
-    supports_interactive = False  # numbered text options, like Neonize
+    supports_interactive = True   # options are sent as a WhatsApp poll
     supports_receipts = True      # message.ack webhook events
 
     def __init__(self, client: WahaClient | None = None):
@@ -228,17 +232,57 @@ class WahaProvider(WhatsAppProvider):
             self._number_cache[phone] = (exists, chat_id)
         return exists, chat_id
 
-    def send_text_message(self, to_phone: str, text: str) -> SendResult:
+    def _resolve_chat(self, to_phone: str) -> tuple[str, SendResult | None]:
         to_phone = normalize_phone(to_phone)
         exists, chat_id = self._chat_id(to_phone)
         if exists is False:
-            return SendResult(SendOutcome.FAILED_PERMANENT, error="Number is not registered on WhatsApp.")
-        chat_id = chat_id or chat_id_for(to_phone)
+            return "", SendResult(SendOutcome.FAILED_PERMANENT, error="Number is not registered on WhatsApp.")
+        return chat_id or chat_id_for(to_phone), None
 
-        url = f"{self.client.base_url}/api/sendText"
+    def send_text_message(self, to_phone: str, text: str) -> SendResult:
+        chat_id, failed = self._resolve_chat(to_phone)
+        if failed:
+            return failed
+        return self._post("/api/sendText", chat_id, {"text": text, "linkPreview": False})
+
+    def send_interactive_message(self, to_phone: str, text: str, options: list[dict]) -> SendResult:
+        """The message text, then a poll with one choice per option.
+
+        The poll's message id is what we store, so a vote can be matched back to this
+        message (and its options). If the text went out but the poll did not, the
+        tenant gets the options as a numbered list instead, which they can type.
+        """
+        if not options:
+            return self.send_text_message(to_phone, text)
+        chat_id, failed = self._resolve_chat(to_phone)
+        if failed:
+            return failed
+        intro, question = split_poll_question(text)
+        first = None
+        if intro:
+            first = self._post("/api/sendText", chat_id, {"text": intro, "linkPreview": False})
+            if first.outcome != SendOutcome.SENT:
+                return first  # nothing (or nothing certain) went out: normal retry rules apply
+        poll = self._post("/api/sendPoll", chat_id, {"poll": {
+            "name": question, "options": [o["title"] for o in options], "multipleAnswers": False}})
+        if poll.outcome == SendOutcome.SENT:
+            poll.raw = {**poll.raw, "kind": "poll", "text_id": first.provider_message_id if first else ""}
+            return poll
+        if first is None:
+            return poll
+        # Text is out, poll is not: never report a failure (a retry would repeat the text).
+        logger.warning("WAHA poll failed after the text was sent (%s); sending numbered options", poll.error)
+        fallback = self._post("/api/sendText", chat_id, {"text": with_numbered_options(question, options),
+                                                         "linkPreview": False})
+        first.raw = {**first.raw, "kind": "text_fallback", "poll_error": poll.error,
+                     "fallback_sent": fallback.outcome == SendOutcome.SENT}
+        return first
+
+    def _post(self, path: str, chat_id: str, fields: dict) -> SendResult:
+        url = f"{self.client.base_url}{path}"
         try:
             resp = self.client.http.post(url, timeout=self.client.timeout, json={
-                "session": self.client.session, "chatId": chat_id, "text": text, "linkPreview": False})
+                "session": self.client.session, "chatId": chat_id, **fields})
         except requests.ConnectionError as exc:
             # Could not even open a connection to WAHA: nothing was sent.
             return SendResult(SendOutcome.FAILED_RETRYABLE, error=f"WAHA not reachable: {exc.__class__.__name__}")
@@ -315,6 +359,16 @@ class WahaProvider(WhatsAppProvider):
             is_from_me=from_me,
             is_group=is_group,
         )
+
+
+def split_poll_question(text: str) -> tuple[str, str]:
+    """('message text', 'poll question'). The last line becomes the poll question when it is
+    short and asks something (e.g. "Please update your payment status:"); else a default one."""
+    lines = (text or "").rstrip().splitlines()
+    last = lines[-1].strip() if lines else ""
+    if last and len(last) <= POLL_QUESTION_MAX and last.endswith((":", "?")):
+        return "\n".join(lines[:-1]).strip(), last
+    return (text or "").strip(), POLL_QUESTION
 
 
 def _find_id(data) -> str:

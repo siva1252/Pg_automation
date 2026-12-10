@@ -134,7 +134,11 @@ function PendingDialog({ record, onClose }: { record: RentRecord; onClose: () =>
   const claim = record.status === 'TENANT_CLAIMS_PAID'
   const save = useMutation({
     mutationFn: () => api(`/rent/${record.id}/keep-pending/`, { method: 'POST', body: { remarks } }),
-    onSuccess: () => { notify.ok(`${record.tenant.name}'s rent is Pending again. Reminders continue.`); onClose() },
+    onSuccess: () => {
+      notify.ok(claim ? `${record.tenant.name} was told on WhatsApp that the payment hasn't arrived. Reminders continue.`
+        : `${record.tenant.name}'s rent is Pending again. Reminders continue.`)
+      onClose()
+    },
     onError: notify.fail,
   })
   return (
@@ -145,7 +149,7 @@ function PendingDialog({ record, onClose }: { record: RentRecord; onClose: () =>
       <Summary record={record} />
       <p className="cs-muted mb-4">
         {reopen ? 'The recorded payment details are removed and the rent becomes unpaid again.'
-          : claim ? "Use this if the money hasn't arrived. The rent goes back to Pending and reminders start again."
+          : claim ? "Use this if the money hasn't arrived. The rent goes back to Pending, the tenant gets a WhatsApp message saying the payment wasn't received (with the options to answer again), and reminders start again."
           : 'The promise or status is cleared and reminders follow the normal schedule again.'}
       </p>
       <Field label="Reason (optional)" htmlFor="pe-note"><input id="pe-note" className="cs-input" value={remarks} onChange={(e) => setRemarks(e.target.value)} /></Field>

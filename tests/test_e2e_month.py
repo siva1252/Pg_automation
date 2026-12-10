@@ -168,6 +168,8 @@ class FullMonthFlow(BaseCase):
         self.at(6, 10)
         self.admin("Asha", "keep-pending", remarks="Not in bank yet")
         self.assertEqual(self.status("Asha"), RentStatus.PENDING)
+        sent = self.send_queued()   # Asha is told the money hasn't arrived, with the options again
+        self.assertEqual([(w, m) for w, m, _ in sent], [("Asha", "MANUAL")])
 
         # 8 Jan 11:05: "3 days overdue" follow-up to the unpaid ones.
         self.at(8, 11, 5)

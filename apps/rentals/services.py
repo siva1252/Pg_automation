@@ -102,14 +102,39 @@ def admin_set_promise(record, user, promised: date, remarks: str = ""):
     return record
 
 
-def admin_keep_pending(record, user, remarks: str = ""):
-    """Admin rejects a payment claim (or resets a promise). Reminders resume."""
+def admin_keep_pending(record, user, remarks: str = "", *, notify_tenant: bool = True):
+    """Admin rejects a payment claim (or resets a promise). Reminders resume.
+
+    When the tenant had said "Already Paid", they are told on WhatsApp that the money
+    hasn't arrived, with the options to answer again.
+    """
+    record.refresh_from_db(fields=["status"])
+    was_claim = record.status == RentStatus.TENANT_CLAIMS_PAID
     _resolve_alerts(record)
-    return _change(record, RentStatus.PENDING, source=Source.ADMIN, user=user,
-                   note=remarks or "Admin set the rent back to Pending.",
-                   extra_fields={"verification_remarks": remarks, "promised_date": None, "verified_by": None,
-                                 "verified_at": None, "paid_on": None, "payment_method": "",
-                                 "payment_reference": ""})
+    record = _change(record, RentStatus.PENDING, source=Source.ADMIN, user=user,
+                     note=remarks or ("Admin checked: payment not received." if was_claim
+                                      else "Admin set the rent back to Pending."),
+                     extra_fields={"verification_remarks": remarks, "promised_date": None, "verified_by": None,
+                                   "verified_at": None, "paid_on": None, "payment_method": "",
+                                   "payment_reference": ""})
+    if was_claim and notify_tenant:
+        _send_claim_rejected(record, user)
+    return record
+
+
+def _send_claim_rejected(record, user):
+    from integrations.whatsapp.models import MessageType
+    from integrations.whatsapp.services.whatsapp_service import enqueue
+    from apps.reminders.templating import render_key
+
+    tenant = record.tenant
+    if not tenant.is_active or not tenant.whatsapp_consent or tenant.messages_stopped:
+        return
+    text, options = render_key("claim_rejected", tenant=tenant, record=record)
+    change = record.history.order_by("-pk").first()
+    enqueue(to_phone=tenant.phone, message_type=MessageType.MANUAL, body=text, options=options, tenant=tenant,
+            rent_record=record, created_by=user, idempotency_key=f"claim_rejected:{record.pk}:{change.pk}",
+            context={"template": "claim_rejected"})
 
 
 def admin_add_remark(record, user, remarks: str):

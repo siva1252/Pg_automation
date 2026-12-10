@@ -79,7 +79,7 @@ export default function Tenants() {
                           <td>{t.room_label}</td>
                           <td className="cs-num">{money(t.monthly_rent)}<div className="cs-caption">due on day {t.due_day}</div></td>
                           <td>{t.current_status ? <RentBadge status={t.current_status} /> : <span className="cs-caption">No record</span>}</td>
-                          <td>{!t.whatsapp_consent ? <Badge tone="danger">No consent</Badge> : t.excluded_from_reminders || !t.automation_enabled ? <Badge>Reminders off</Badge> : <Badge tone="success">On</Badge>}</td>
+                          <td>{t.messages_stopped ? <Badge tone="danger">Stopped</Badge> : !t.whatsapp_consent ? <Badge tone="danger">No consent</Badge> : t.excluded_from_reminders || !t.automation_enabled ? <Badge>Reminders off</Badge> : <Badge tone="success">On</Badge>}</td>
                           <td onClick={(e) => e.stopPropagation()}>
                             {open && (
                               <button className="cs-btn cs-btn-sm" onClick={() => setPayFor(t.current_record)}>

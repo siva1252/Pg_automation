@@ -92,6 +92,20 @@ def _process(inbound: InboundMessage) -> tuple[str, str, str]:
     record = rent.current_open_record(tenant)
     inbound.rent_record = record
 
+    if tenant.messages_stopped or not tenant.whatsapp_consent:
+        # Admin stopped messages (or the tenant opted out): never answer, but don't miss it either.
+        why = "Messages to this tenant are stopped" if tenant.messages_stopped else "Tenant has opted out"
+        notify_admin(f"{tenant.name} wrote on WhatsApp (no automatic reply)",
+                     f"{why}, so the bot did not answer. Their message: \u201c{inbound.text[:200]}\u201d",
+                     link=f"/tenants/{tenant.pk}", action_label="Open tenant", email=False)
+        return InboundStatus.IGNORED, parsed.intent, f"{why}; saved, admin alerted, no reply sent."
+
+    if parsed.intent == mp.VOTE_FAILED:
+        # WhatsApp delivered a poll vote we could not decrypt: ask them to type the number instead.
+        if not _recently_sent(tenant, "vote_unreadable"):
+            _reply(inbound, "vote_unreadable", record)
+        return InboundStatus.PROCESSED, mp.VOTE_FAILED, "Poll vote could not be read; asked tenant to type 1 or 2."
+
     if parsed.intent == mp.STOP:
         tenant.whatsapp_consent = False
         tenant.save()
@@ -106,8 +120,22 @@ def _process(inbound: InboundMessage) -> tuple[str, str, str]:
         state.delete()
         state = None
 
+    if state and state.state == ConversationState.State.AWAITING_MESSAGE:
+        if parsed.intent not in (mp.PAID, mp.MORE_TIME, mp.MESSAGE):
+            return _forward_message(inbound, state)
+        state.delete()       # they picked an option instead; handle that below
+        state = None
+
     if state and parsed.intent in (mp.DATE, mp.UNKNOWN):
         return _handle_promise_date(inbound, parsed, state)
+
+    if parsed.intent == mp.MESSAGE:
+        hours = AutomationSettings.load().conversation_timeout_hours
+        ConversationState.objects.update_or_create(
+            tenant=tenant, defaults={"state": ConversationState.State.AWAITING_MESSAGE, "rent_record": record,
+                                     "expires_at": timezone.now() + timedelta(hours=hours)})
+        _reply(inbound, "ask_message", record)
+        return InboundStatus.PROCESSED, mp.MESSAGE, "Tenant wants to send a message; asked them to type it."
 
     if parsed.intent == mp.PAID:
         if state:
@@ -139,6 +167,14 @@ def _process(inbound: InboundMessage) -> tuple[str, str, str]:
         ConversationState.objects.update_or_create(
             tenant=tenant, defaults={"state": ConversationState.State.AWAITING_PROMISE_DATE, "rent_record": record,
                                      "expires_at": timezone.now() + timedelta(hours=hours)})
+        notify_admin(
+            f"{tenant.name} needs more time to pay ({record.period:%b %Y})",
+            f"{tenant.name} chose \u201cNeed More Time\u201d for the {record.period:%B %Y} rent. "
+            "The bot asked them for the date they will pay; you'll get another alert when they send it.",
+            link=f"/rent/{record.pk}", action_label="Open rent record", email=False,
+            details=_details(record, [("Their reply", f"\u201c{inbound.text}\u201d"),
+                                      ("Waiting for", "Promised payment date")]),
+        )
         _reply(inbound, "ask_promise_date", record)
         return InboundStatus.PROCESSED, mp.MORE_TIME, "Asked tenant for a promised date."
 
@@ -146,6 +182,23 @@ def _process(inbound: InboundMessage) -> tuple[str, str, str]:
     if not _recently_sent(tenant, "invalid_response"):
         _reply(inbound, "invalid_response", record)
     return InboundStatus.PROCESSED, parsed.intent, "Unsupported reply; options explained, nothing changed."
+
+
+def _forward_message(inbound, state) -> tuple[str, str, str]:
+    """Whatever the tenant sends after choosing 'Send a Message' goes to the admin as is."""
+    tenant, record = inbound.tenant, state.rent_record
+    state.delete()
+    text = inbound.text.strip() or "(no text: probably a photo or file, check the chat on WhatsApp)"
+    details = [("Tenant", tenant.name), ("Room", f"Room {tenant.room.number}"), ("Phone", f"+{tenant.phone}"),
+               ("Message", f"\u201c{text[:500]}\u201d"),
+               ("Received", f"{timezone.localtime(inbound.received_at):%d %b %Y, %H:%M}")]
+    if record is not None:
+        details.append(("Rent", f"\u20b9{record.amount:,.0f} for {record.period:%B %Y} "
+                                f"({record.get_status_display()})"))
+    notify_admin(f"Message from {tenant.name}", f"{tenant.name} sent you a message on WhatsApp: \u201c{text[:300]}\u201d",
+                 level="ACTION", link=f"/tenants/{tenant.pk}?tab=whatsapp", action_label="Open chat", details=details)
+    _reply(inbound, "message_ack", record)
+    return InboundStatus.PROCESSED, mp.MESSAGE, "Message passed to the admin."
 
 
 def _handle_promise_date(inbound, parsed, state) -> tuple[str, str, str]:

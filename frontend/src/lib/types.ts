@@ -40,6 +40,8 @@ export interface Tenant {
   consent_recorded_at: string | null
   automation_enabled: boolean
   excluded_from_reminders: boolean
+  messages_stopped: boolean
+  messages_stopped_at: string | null
   created_at: string
   current_record: number | null
   current_status: RentStatus | null
@@ -165,6 +167,9 @@ export interface AutomationSettings {
   no_response_after_hours: number
   promise_max_days_ahead: number
   conversation_timeout_hours: number
+  daily_followup_enabled: boolean
+  daily_followup_time: string
+  daily_followup_max_days: number
   daily_report_enabled: boolean
   daily_report_time: string
   updated_at: string

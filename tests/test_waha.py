@@ -150,7 +150,8 @@ class WahaProviderTests(BaseCase):
         hook = cfg["webhooks"][0]
         self.assertEqual(hook["url"], WAHA["WAHA_WEBHOOK_URL"])
         self.assertEqual(hook["hmac"], {"key": SECRET})
-        self.assertEqual(set(hook["events"]), {"message", "message.ack", "session.status"})
+        self.assertEqual(set(hook["events"]), {"message", "message.ack", "session.status", "poll.vote",
+                                               "poll.vote.failed"})
 
 
 @override_settings(**WAHA)

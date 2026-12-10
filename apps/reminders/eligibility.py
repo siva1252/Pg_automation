@@ -16,6 +16,9 @@ from integrations.whatsapp.services.whatsapp_service import Decision
 from .models import AutomationSettings, ReminderStep
 from .templating import context_for, render
 
+DAILY_FOLLOWUP = "daily_followup"            # OutboundMessage.context["kind"]
+DAILY_FOLLOWUP_TEMPLATE = "no_response_nudge"
+
 STATUSES_FOR_TRIGGER = {
     ReminderStep.Trigger.DUE_DATE: {RentStatus.PENDING, RentStatus.NO_RESPONSE},
     ReminderStep.Trigger.PROMISED_DATE: {RentStatus.PAYMENT_PROMISED},
@@ -27,6 +30,8 @@ def tenant_block_reason(tenant) -> str:
         return "No tenant linked."
     if not tenant.is_active:
         return "Tenant is inactive."
+    if tenant.messages_stopped:
+        return "Admin stopped WhatsApp messages to this tenant."
     if not tenant.whatsapp_consent:
         return "Tenant has not consented to WhatsApp messages."
     if tenant.excluded_from_reminders:
@@ -37,8 +42,18 @@ def tenant_block_reason(tenant) -> str:
 
 
 def prepare_outbound(msg) -> Decision:
-    if msg.message_type in (MessageType.TEST, MessageType.AUTO_REPLY):
-        # Test: admin-initiated to a chosen number. Auto-reply: answering the tenant's own message.
+    if msg.message_type == MessageType.TEST:
+        # Admin-initiated to a chosen number.
+        return Decision("send", body=msg.body, options=msg.options)
+
+    if msg.tenant is not None:
+        msg.tenant.refresh_from_db()
+        if msg.tenant.messages_stopped:
+            # The admin's stop switch wins over everything, including replies already queued.
+            return Decision("skip", "Admin stopped WhatsApp messages to this tenant.")
+
+    if msg.message_type == MessageType.AUTO_REPLY:
+        # Answering the tenant's own message.
         return Decision("send", body=msg.body, options=msg.options)
 
     if msg.message_type == MessageType.MANUAL:
@@ -70,6 +85,14 @@ def prepare_outbound(msg) -> Decision:
     record.refresh_from_db()
     if record.status == RentStatus.PAID:
         return Decision("skip", "Rent already verified as Paid.")
+
+    if msg.context.get("kind") == DAILY_FOLLOWUP:
+        if not cfg.daily_followup_enabled:
+            return Decision("skip", "Daily follow-up is turned off.")
+        if record.status != RentStatus.NO_RESPONSE:
+            return Decision("skip", f"Rent status is now {record.get_status_display()}; tenant has responded.")
+        body, options = render(DAILY_FOLLOWUP_TEMPLATE, **context_for(msg.tenant, record))
+        return Decision("send", body=body, options=options)
 
     step = msg.reminder_step
     if step is None or not step.is_active:

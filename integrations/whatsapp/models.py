@@ -151,13 +151,14 @@ class InboundMessage(models.Model):
 
 
 class ConversationState(models.Model):
-    """Short-lived state for multi-step replies (waiting for a promised date)."""
+    """Short-lived state for multi-step replies (waiting for a promised date, or for a message to the admin)."""
 
     class State(models.TextChoices):
         AWAITING_PROMISE_DATE = "AWAITING_PROMISE_DATE"
+        AWAITING_MESSAGE = "AWAITING_MESSAGE"
 
     tenant = models.OneToOneField("rentals.Tenant", on_delete=models.CASCADE, related_name="conversation")
     state = models.CharField(max_length=30, choices=State.choices)
-    rent_record = models.ForeignKey("rentals.RentRecord", on_delete=models.CASCADE)
+    rent_record = models.ForeignKey("rentals.RentRecord", on_delete=models.CASCADE, null=True, blank=True)
     expires_at = models.DateTimeField()
     updated_at = models.DateTimeField(auto_now=True)

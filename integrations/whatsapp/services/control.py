@@ -92,6 +92,8 @@ def send_manual_message(tenant: Tenant, text: str, user, record: RentRecord | No
         raise ControlError(f"{tenant.name} has not consented to WhatsApp messages.")
     if not tenant.is_active:
         raise ControlError(f"{tenant.name} is inactive.")
+    if tenant.messages_stopped:
+        raise ControlError(f"Messages to {tenant.name} are stopped. Turn them back on to send a message.")
     msg, _ = enqueue(to_phone=tenant.phone, message_type=MessageType.MANUAL, body=text, tenant=tenant,
                      rent_record=record, created_by=user)
     return msg

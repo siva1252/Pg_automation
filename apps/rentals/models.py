@@ -71,6 +71,12 @@ class Tenant(models.Model):
     excluded_from_reminders = models.BooleanField(
         default=False, help_text="Hard exclusion, e.g. tenant pays in advance or asked not to be contacted."
     )
+    # Admin's stop switch: no reminders AND no automatic replies. Their messages are still saved,
+    # and the admin is alerted, so nothing is missed.
+    messages_stopped = models.BooleanField(
+        default=False, help_text="Stop all WhatsApp messages to this tenant (reminders and automatic replies)."
+    )
+    messages_stopped_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -83,6 +89,10 @@ class Tenant(models.Model):
             self.consent_recorded_at = timezone.now()
         if not self.whatsapp_consent:
             self.consent_recorded_at = None
+        if self.messages_stopped and not self.messages_stopped_at:
+            self.messages_stopped_at = timezone.now()
+        if not self.messages_stopped:
+            self.messages_stopped_at = None
         super().save(*args, **kwargs)
 
     def __str__(self):

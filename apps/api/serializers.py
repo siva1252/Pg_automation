@@ -50,8 +50,9 @@ class TenantSerializer(serializers.ModelSerializer):
         model = Tenant
         fields = ["id", "name", "phone", "email", "room", "room_label", "monthly_rent", "due_day", "joined_on",
                   "is_active", "whatsapp_consent", "consent_recorded_at", "automation_enabled",
-                  "excluded_from_reminders", "created_at", "current_record", "current_status"]
-        read_only_fields = ["consent_recorded_at", "created_at"]
+                  "excluded_from_reminders", "messages_stopped", "messages_stopped_at", "created_at",
+                  "current_record", "current_status"]
+        read_only_fields = ["consent_recorded_at", "messages_stopped_at", "created_at"]
 
     def get_room_label(self, obj):
         return f"Room {obj.room.number}"
@@ -209,7 +210,8 @@ class AutomationSettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = AutomationSettings
         fields = ["automation_enabled", "automation_paused", "no_response_after_hours", "promise_max_days_ahead",
-                  "conversation_timeout_hours", "daily_report_enabled", "daily_report_time", "updated_at"]
+                  "conversation_timeout_hours", "daily_followup_enabled", "daily_followup_time",
+                  "daily_followup_max_days", "daily_report_enabled", "daily_report_time", "updated_at"]
         read_only_fields = ["automation_enabled", "automation_paused", "updated_at"]
 
 

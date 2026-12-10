@@ -71,6 +71,8 @@ export const INTENT_LABEL: Record<string, string> = {
   MORE_TIME: 'Needs more time',
   DATE: 'Promised date',
   STOP: 'Opted out',
+  MESSAGE: 'Message for admin',
+  VOTE_FAILED: 'Choice could not be read',
   UNKNOWN: 'Not understood',
 }
 

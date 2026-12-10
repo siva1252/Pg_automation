@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Pencil } from 'lucide-react'
+import { ArrowLeft, BellOff, BellRing, Pencil } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -7,7 +7,7 @@ import { PaidLine, RentActions } from '@/components/RentActions'
 import { OutboundBadge, RentBadge } from '@/components/StatusBadges'
 import { TenantForm } from '@/components/TenantForm'
 import { useNotify } from '@/components/toast'
-import { Badge, Card, Empty, ErrorNote, Field, Skeleton, Tabs } from '@/components/ui'
+import { Badge, Card, Empty, ErrorNote, Field, Modal, Skeleton, Tabs } from '@/components/ui'
 import { api } from '@/lib/api'
 import { date, dateTime, daysFrom, initials, INTENT_LABEL, money, monthLabel, phone, RENT_STATUS, SOURCE_LABEL } from '@/lib/format'
 import type { ActivityItem, ConversationItem, Paginated, RentRecord, Tenant, TenantSummary } from '@/lib/types'
@@ -45,11 +45,15 @@ export default function TenantDetail() {
             <h1 className="cs-h1 flex flex-wrap items-center gap-2">
               {tenant.name}
               {tenant.is_active ? <Badge tone="success">Staying</Badge> : <Badge>Moved out</Badge>}
+              {tenant.messages_stopped && <Badge tone="danger">Messages stopped</Badge>}
             </h1>
             <p className="cs-muted mt-1">{tenant.room_label} · <span className="cs-num">{phone(tenant.phone)}</span> · joined {date(tenant.joined_on)}</p>
           </div>
         </div>
-        <button className="cs-btn" onClick={() => setEditing(true)}><Pencil size={16} /> Edit tenant</button>
+        <div className="flex flex-wrap gap-2">
+          <StopMessagesButton tenant={tenant} />
+          <button className="cs-btn" onClick={() => setEditing(true)}><Pencil size={16} /> Edit tenant</button>
+        </div>
       </div>
 
       <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -142,7 +146,8 @@ function OverviewTab({ tenant, current, records }: { tenant: Tenant; current?: R
           <dt>WhatsApp</dt>
           <dd>{tenant.whatsapp_consent ? <><Badge tone="success">Consented</Badge><div className="cs-caption">{dateTime(tenant.consent_recorded_at)}</div></> : <Badge tone="danger">No consent</Badge>}</dd>
           <dt>Reminders</dt>
-          <dd>{tenant.excluded_from_reminders ? 'Excluded' : tenant.automation_enabled ? 'Automatic' : 'Off for this tenant'}</dd>
+          <dd>{tenant.messages_stopped ? <><Badge tone="danger">All messages stopped</Badge><div className="cs-caption">{dateTime(tenant.messages_stopped_at)}</div></>
+            : tenant.excluded_from_reminders ? 'Excluded' : tenant.automation_enabled ? 'Automatic' : 'Off for this tenant'}</dd>
         </dl>
       </Card>
     </div>
@@ -199,9 +204,44 @@ function RentTab({ records, loading }: { records: RentRecord[]; loading: boolean
   )
 }
 
+/* ------------------------------------------------------------------ stop / resume messages */
+function StopMessagesButton({ tenant }: { tenant: Tenant }) {
+  const notify = useNotify()
+  const [open, setOpen] = useState(false)
+  const stopping = !tenant.messages_stopped
+  const save = useMutation({
+    mutationFn: () => api(`/tenants/${tenant.id}/`, { method: 'PATCH', body: { messages_stopped: stopping } }),
+    onSuccess: () => {
+      notify.ok(stopping ? `WhatsApp messages to ${tenant.name} are stopped.` : `WhatsApp messages to ${tenant.name} are back on.`)
+      setOpen(false)
+    },
+    onError: notify.fail,
+  })
+  return (
+    <>
+      <button className={`cs-btn ${stopping ? '' : 'cs-btn-primary'}`} onClick={() => setOpen(true)}>
+        {stopping ? <><BellOff size={16} /> Stop messages</> : <><BellRing size={16} /> Resume messages</>}
+      </button>
+      {open && (
+        <Modal open onClose={() => setOpen(false)} title={stopping ? `Stop messages to ${tenant.name}?` : `Resume messages to ${tenant.name}?`} width={480}
+          footer={<><button className="cs-btn" onClick={() => setOpen(false)}>Cancel</button>
+            <button className={`cs-btn ${stopping ? 'cs-btn-danger' : 'cs-btn-primary'}`} disabled={save.isPending} onClick={() => save.mutate()}>
+              {stopping ? 'Stop messages' : 'Resume messages'}</button></>}>
+          <p className="cs-muted">
+            {stopping
+              ? 'No reminders, follow-ups or automatic replies will be sent to this tenant, including ones already queued. If they write to you, the message is saved and you get an alert, but the bot stays silent.'
+              : 'Reminders and automatic replies start again from the next scheduled step. Messages skipped while stopped are not sent.'}
+          </p>
+        </Modal>
+      )}
+    </>
+  )
+}
+
 /* ------------------------------------------------------------------ whatsapp */
 function WhatsAppTab({ tenant }: { tenant: Tenant }) {
   const notify = useNotify()
+  const canSend = tenant.whatsapp_consent && !tenant.messages_stopped
   const [text, setText] = useState('')
   const thread = useRef<HTMLDivElement>(null)
   const convo = useQuery({
@@ -236,11 +276,12 @@ function WhatsAppTab({ tenant }: { tenant: Tenant }) {
       )}
       <form className="flex items-end gap-3 border-t border-cs-border p-4" onSubmit={(e) => { e.preventDefault(); send.mutate() }}>
         <div className="flex-1">
-          <Field label="Message" htmlFor="wa-msg" help={!tenant.whatsapp_consent ? "This tenant hasn't agreed to WhatsApp messages." : undefined}>
-            <textarea id="wa-msg" className="cs-input min-h-16" value={text} disabled={!tenant.whatsapp_consent} onChange={(e) => setText(e.target.value)} />
+          <Field label="Message" htmlFor="wa-msg" help={tenant.messages_stopped ? 'Messages to this tenant are stopped. Resume them to send.'
+            : !tenant.whatsapp_consent ? "This tenant hasn't agreed to WhatsApp messages." : undefined}>
+            <textarea id="wa-msg" className="cs-input min-h-16" value={text} disabled={!canSend} onChange={(e) => setText(e.target.value)} />
           </Field>
         </div>
-        <button className="cs-btn cs-btn-primary" disabled={send.isPending || !text.trim() || !tenant.whatsapp_consent}>Send</button>
+        <button className="cs-btn cs-btn-primary" disabled={send.isPending || !text.trim() || !canSend}>Send</button>
       </form>
     </Card>
   )

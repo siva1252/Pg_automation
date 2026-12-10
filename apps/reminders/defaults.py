@@ -2,7 +2,11 @@
 ``manage.py setup_defaults``; never overwrites rows an admin has edited."""
 from datetime import time
 
-PAYMENT_OPTIONS = [{"id": "PAID", "title": "Already Paid"}, {"id": "MORE_TIME", "title": "Need More Time"}]
+PAYMENT_OPTIONS = [{"id": "PAID", "title": "Already Paid"}, {"id": "MORE_TIME", "title": "Need More Time"},
+                   {"id": "MESSAGE", "title": "Send a Message"}]
+# What older installs stored, so a migration can add option 3 to templates nobody edited.
+OLD_PAYMENT_OPTIONS = PAYMENT_OPTIONS[:2]
+OLD_INVALID_RESPONSE = "Sorry, I didn't understand that. Please reply with:\n1 - Already Paid\n2 - Need More Time"
 
 TEMPLATES = [
     ("rent_reminder", "Rent reminder",
@@ -17,6 +21,21 @@ TEMPLATES = [
     ("promise_followup", "Promised date passed",
      "Hi {tenant_name},\n\nYour promised payment date {promised_date} has passed and the rent of "
      "₹{rent_amount} for {month} is still pending.\n\nPlease update your payment status:", PAYMENT_OPTIONS),
+    ("no_response_nudge", "Daily reminder (no reply yet)",
+     "Hi {tenant_name},\n\nWe haven't heard from you about your rent of ₹{rent_amount} for {month} "
+     "(Room {room_number}, due {due_date}).\n\nPlease reply so we know your status:", PAYMENT_OPTIONS),
+    ("claim_rejected", "Payment not received (admin checked)",
+     "Hi {tenant_name},\n\nWe checked, but we have not received your rent of ₹{rent_amount} for {month} yet. "
+     "If you have paid, please share the payment screenshot or reference with the PG office.\n\n"
+     "Please update your payment status:", PAYMENT_OPTIONS),
+    ("vote_unreadable", "Choice could not be read",
+     "Sorry {tenant_name}, we could not read your choice. Please reply with:\n1 - Already Paid\n"
+     "2 - Need More Time\n3 - Send a Message", []),
+    ("ask_message", "Ask for the tenant's message",
+     "Please type your message below (you can also send a photo). The PG admin will read it and get back to you.",
+     []),
+    ("message_ack", "Message passed to admin",
+     "Thank you {tenant_name}. Your message has been sent to the PG admin.", []),
     ("ask_promise_date", "Ask for promised date",
      "Please provide your expected rent payment date in DD-MM-YYYY format (latest {max_promise_date}).", []),
     ("claim_ack", "Payment claim received",
@@ -28,7 +47,8 @@ TEMPLATES = [
      "Sorry, that date is not valid. Please send a future date in DD-MM-YYYY format, no later than "
      "{max_promise_date}.", []),
     ("invalid_response", "Unsupported reply",
-     "Sorry, I didn't understand that. Please reply with:\n1 - Already Paid\n2 - Need More Time", []),
+     "Sorry, I didn't understand that. Please reply with:\n1 - Already Paid\n2 - Need More Time\n"
+     "3 - Send a Message", []),
     ("no_pending_rent", "No pending rent",
      "Hi {tenant_name}, there is no pending rent on your account right now. Thank you!", []),
     ("opt_out_ack", "Opt-out confirmation",

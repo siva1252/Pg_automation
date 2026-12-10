@@ -96,6 +96,18 @@ function Automation() {
             </Field>
           </div>
         </Card>
+        <Card title="Daily reminder when a tenant doesn't reply">
+          <div className="space-y-4">
+            <Check label="Send a daily 'please reply' message" checked={d.daily_followup_enabled} onChange={(v) => setD({ ...d, daily_followup_enabled: v })}
+              help="For rent marked 'No response'. Skipped on days another reminder goes out, or when the tenant wrote in the last 24 hours." />
+            <Field label="Send at" htmlFor="ft">
+              <input id="ft" type="time" className="cs-input w-40" value={d.daily_followup_time.slice(0, 5)} onChange={(e) => setD({ ...d, daily_followup_time: e.target.value })} />
+            </Field>
+            <Field label="Stop after (days)" htmlFor="fm" help="0 = keep going until they reply. Many unanswered messages raise the risk of WhatsApp restricting your number.">
+              <input id="fm" type="number" min="0" className="cs-input w-40" value={d.daily_followup_max_days} onChange={num('daily_followup_max_days')} />
+            </Field>
+          </div>
+        </Card>
         <Card title="Daily email report">
           <div className="space-y-4">
             <Check label="Send a daily report to the admin email" checked={d.daily_report_enabled} onChange={(v) => setD({ ...d, daily_report_enabled: v })}

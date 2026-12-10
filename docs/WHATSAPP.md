@@ -85,14 +85,33 @@ Business modules never import Neonize. They call `integrations/whatsapp/services
 
 | Tenant sends | Result |
 |---|---|
-| `1`, `Already Paid`, `Paid` | Status becomes **Tenant Claims Paid** (never Paid). Queued reminders are cancelled. The admin gets an email and a dashboard notification. The tenant gets an acknowledgement. |
-| `2`, `Need More Time` | Asks for a date (DD-MM-YYYY). Waits `conversation_timeout_hours`. |
+| `1`, `Already Paid`, `Paid` (typed, or tapped in the poll) | Status becomes **Tenant Claims Paid** (never Paid). Queued reminders are cancelled. The admin gets an email and a dashboard notification. The tenant gets an acknowledgement. If the admin then chooses **Set to pending** (money not received), the tenant automatically gets the `claim_rejected` message with the options again. |
+| `2`, `Need More Time` (typed, or tapped in the poll) | The admin is alerted, and the tenant is asked for a date (DD-MM-YYYY). Waits `conversation_timeout_hours`. |
+| `3`, `Send a Message` (typed, or tapped in the poll) | The tenant is asked to type their message. Whatever they send next (text, or a photo) goes to the admin as an alert, and the tenant gets "sent to the PG admin". The rent status never changes. Waits `conversation_timeout_hours`. |
 | a valid future date (within `promise_max_days_ahead`) | Status becomes **Payment Promised** and the date is stored. The admin is notified. Promised-date steps take over. |
 | a past, invalid or too-distant date | Asks again. Nothing changes. |
 | `STOP` | Consent is removed and the admin is notified. |
 | anything else | The options are explained (at most once per 10 minutes). Nothing changes. |
+| a poll vote WAHA could not decrypt (`poll.vote.failed`) | The tenant is asked to type `1`, `2` or `3` instead. Nothing changes. |
+| any message while the admin has **stopped messages** for this tenant (or the tenant opted out) | Stored, and the admin is alerted. **No reply**, and nothing changes. |
 | unknown number | Stored and shown to the admin. **No reply.** |
 | own or group messages | Ignored (prevents loops). |
+
+**Stop messages (per tenant).** The *Stop messages* button on a tenant's page sets `messages_stopped`.
+Nothing is sent to that tenant after that: reminders, daily follow-ups, automatic replies and manual messages,
+including messages already queued (they are skipped at send time). *Resume messages* turns it back on.
+
+**Daily follow-up.** While a month is **No Response**, the tenant gets the `no_response_nudge` message (with the
+options) once a day at `daily_followup_time`. It is skipped on a day another reminder already goes out, or when
+the tenant wrote to us in the last 24 hours. It stops after `daily_followup_max_days` messages for that month
+(0 = no limit), or as soon as the status changes. Set these in Settings → Automation.
+
+**Options as a poll (WAHA).** A normal WhatsApp number can't send buttons, so with WAHA the options go as a
+WhatsApp **poll**: the message text first, then a poll whose question is the last line of the template
+(e.g. *Please update your payment status:*). The poll's message id is stored on the outbound message, so a
+`poll.vote` webhook is matched to the tenant and turned into a reply with that option's id (`PAID`,
+`MORE_TIME`, `MESSAGE`). If the poll can't be sent after the text went out, the options follow as a numbered list instead.
+Typing `1`, `2` or `3` always works too.
 
 Only an admin can set **Paid** (enforced in `apps/rentals/services.py`). Marking a month Paid cancels that
 month's pending reminders only. Every change is written to `RentStatusHistory` and `AuditLog`.
@@ -123,7 +142,7 @@ month's pending reminders only. Every change is written to `RentStatusHistory` a
 | Process model | One long-running worker | Stateless HTTPS from Celery; webhooks for incoming messages |
 | Starting a conversation | Any text | **Approved template** only (outside the 24-hour window) |
 | Free-form text | Any time | Only within 24 hours of the tenant's last message |
-| Buttons | Numbered text | Native reply buttons |
+| Buttons | Numbered text (WAHA: a tappable poll) | Native reply buttons |
 | Receipts | delivered/read (whatsmeow `Receipt`) | `sent` / `delivered` / `read` / `failed` webhooks |
 | Incoming | `MessageEv` event | `messages[]` webhook (verify `X-Hub-Signature-256` with the app secret) |
 | Ban risk | Real | Official (quality rating and messaging limits apply instead) |

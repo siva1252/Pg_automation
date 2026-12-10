@@ -228,7 +228,8 @@ class TenantViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
         rent.ensure_records_for_month()
 
     def perform_update(self, serializer):
-        before = {f: getattr(serializer.instance, f) for f in ("whatsapp_consent", "is_active", "monthly_rent")}
+        before = {f: getattr(serializer.instance, f)
+                  for f in ("whatsapp_consent", "messages_stopped", "is_active", "monthly_rent")}
         tenant = serializer.save()
         changes = {f: [str(v), str(getattr(tenant, f))] for f, v in before.items() if getattr(tenant, f) != v}
         audit("tenant.updated", tenant, actor=self.request.user, **changes)
