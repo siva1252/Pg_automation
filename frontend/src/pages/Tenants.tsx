@@ -6,6 +6,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { RecordPaymentDialog } from '@/components/RentActions'
 import { RentBadge } from '@/components/StatusBadges'
 import { TenantForm } from '@/components/TenantForm'
+import { MessagesBadge, TenantActionsMenu } from '@/components/TenantMessages'
 import { Badge, Card, Empty, ErrorNote, PageHeader, Pagination, Skeleton, Tabs } from '@/components/ui'
 import { api } from '@/lib/api'
 import { initials, money, phone, RENT_STATUS } from '@/lib/format'
@@ -61,7 +62,7 @@ export default function Tenants() {
             <>
               <div className="overflow-x-auto">
                 <table className="cs-table">
-                  <thead><tr><th>Tenant</th><th>Room</th><th>Rent</th><th>This month</th><th>WhatsApp</th><th className="w-40" /></tr></thead>
+                  <thead><tr><th>Tenant</th><th>Room</th><th>Rent</th><th>This month</th><th>Messages</th><th className="w-56" /></tr></thead>
                   <tbody>
                     {list.data.results.map((t) => {
                       const open = t.current_record && t.current_status && t.current_status !== 'PAID'
@@ -79,13 +80,16 @@ export default function Tenants() {
                           <td>{t.room_label}</td>
                           <td className="cs-num">{money(t.monthly_rent)}<div className="cs-caption">due on day {t.due_day}</div></td>
                           <td>{t.current_status ? <RentBadge status={t.current_status} /> : <span className="cs-caption">No record</span>}</td>
-                          <td>{t.messages_stopped ? <Badge tone="danger">Stopped</Badge> : !t.whatsapp_consent ? <Badge tone="danger">No consent</Badge> : t.excluded_from_reminders || !t.automation_enabled ? <Badge>Reminders off</Badge> : <Badge tone="success">On</Badge>}</td>
+                          <td><MessagesBadge tenant={t} /></td>
                           <td onClick={(e) => e.stopPropagation()}>
-                            {open && (
-                              <button className="cs-btn cs-btn-sm" onClick={() => setPayFor(t.current_record)}>
-                                <CheckCircle2 size={14} /> {t.current_status === 'TENANT_CLAIMS_PAID' ? 'Verify payment' : 'Record payment'}
-                              </button>
-                            )}
+                            <div className="flex items-center justify-end gap-2">
+                              {open && (
+                                <button className="cs-btn cs-btn-sm" onClick={() => setPayFor(t.current_record)}>
+                                  <CheckCircle2 size={14} /> {t.current_status === 'TENANT_CLAIMS_PAID' ? 'Verify payment' : 'Record payment'}
+                                </button>
+                              )}
+                              <TenantActionsMenu tenant={t} where="list" />
+                            </div>
                           </td>
                         </tr>
                       )

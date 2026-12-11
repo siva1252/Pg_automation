@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from apps.core.models import AdminNotification
 from apps.core.services import normalize_phone
-from apps.rentals.models import PG, PaymentMethod, RentRecord, RentStatusHistory, Room, Tenant
+from apps.rentals.models import FIXED_BEDS, PG, PaymentMethod, RentRecord, RentStatusHistory, Room, RoomType, Tenant, type_for_beds
 from apps.reminders.models import AutomationSettings, MessageTemplate, ReminderStep
 from integrations.whatsapp.models import InboundMessage, OutboundMessage
 
@@ -16,11 +16,13 @@ class PGSerializer(serializers.ModelSerializer):
 
 class RoomSerializer(serializers.ModelSerializer):
     occupants = serializers.IntegerField(read_only=True)
+    room_type_label = serializers.CharField(source="get_room_type_display", read_only=True)
     tenants = serializers.SerializerMethodField()
 
     class Meta:
         model = Room
-        fields = ["id", "number", "floor", "capacity", "notes", "occupants", "tenants"]
+        fields = ["id", "number", "room_type", "room_type_label", "floor", "capacity", "rent_per_bed", "notes",
+                  "occupants", "tenants"]
 
     def get_tenants(self, obj):
         return [{"id": t.id, "name": t.name} for t in obj.tenants.all() if t.is_active]
@@ -33,12 +35,24 @@ class RoomSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("A room with this number already exists.")
         return value.strip()
 
-    def validate_capacity(self, value):
-        if value < 1:
-            raise serializers.ValidationError("A room needs at least 1 bed.")
-        if self.instance and value < self.instance.tenants.filter(is_active=True).count():
-            raise serializers.ValidationError("More tenants live in this room than that. Move someone first.")
+    def validate_rent_per_bed(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Rent can't be negative.")
         return value
+
+    def validate(self, attrs):
+        beds = attrs.get("capacity", getattr(self.instance, "capacity", 1))
+        room_type = attrs.get("room_type") or getattr(self.instance, "room_type", "") or type_for_beds(beds)
+        capacity = FIXED_BEDS.get(room_type) or beds
+        field = "capacity" if room_type == RoomType.HALL else "room_type"
+        if room_type == RoomType.HALL and capacity < 2:
+            raise serializers.ValidationError({"capacity": "A hall needs at least 2 beds."})
+        living = self.instance.tenants.filter(is_active=True).count() if self.instance else 0
+        if capacity < living:
+            raise serializers.ValidationError(
+                {field: f"{living} tenants live in this room, more than {capacity} bed(s). Move someone first."})
+        attrs["room_type"], attrs["capacity"] = room_type, capacity
+        return attrs
 
 
 class TenantSerializer(serializers.ModelSerializer):
@@ -50,12 +64,18 @@ class TenantSerializer(serializers.ModelSerializer):
         model = Tenant
         fields = ["id", "name", "phone", "email", "room", "room_label", "monthly_rent", "due_day", "joined_on",
                   "is_active", "whatsapp_consent", "consent_recorded_at", "automation_enabled",
-                  "excluded_from_reminders", "messages_stopped", "messages_stopped_at", "created_at",
+                  "excluded_from_reminders", "messages_stopped", "messages_stopped_at", "reminders_paused_until",
+                  "created_at",
                   "current_record", "current_status"]
         read_only_fields = ["consent_recorded_at", "messages_stopped_at", "created_at"]
 
     def get_room_label(self, obj):
         return f"Room {obj.room.number}"
+
+    def validate_reminders_paused_until(self, value):
+        if value and value <= timezone.localdate():
+            raise serializers.ValidationError("Pick a date after today.")
+        return value
 
     def validate_phone(self, value):
         phone = normalize_phone(value)

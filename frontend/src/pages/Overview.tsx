@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { AlarmClock, BadgeCheck, CalendarClock, Users, Wallet } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { RentActions } from '@/components/RentActions'
@@ -27,28 +28,44 @@ export default function Overview() {
 
   return (
     <>
-      <PageHeader title="Overview" description={`${monthLabel(d.month)} · ${d.active_tenants} active tenants`} />
+      <PageHeader title="Dashboard" description={`${monthLabel(d.month)} · ${d.active_tenants} tenants staying`}
+        actions={<Link to="/tenants" className="cs-btn cs-btn-primary hover:no-underline"><Users size={16} /> See tenants</Link>} />
 
-      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="cs-card cs-card-body">
-          <p className="cs-caption">Collected this month</p>
-          <p className="cs-kpi mt-1">{money(d.collected_amount)}</p>
-          <p className="cs-caption mt-1">{collectedPct}% of {money(d.expected_amount)}</p>
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="cs-card cs-tile">
+          <span className="cs-icon-chip cs-icon-chip-accent" aria-hidden><Wallet size={22} /></span>
+          <div className="min-w-0 flex-1">
+            <p className="cs-caption">Collected this month</p>
+            <p className="cs-kpi mt-1">{money(d.collected_amount)}</p>
+            <div className="cs-meter mt-2" role="progressbar" aria-valuenow={collectedPct} aria-valuemin={0} aria-valuemax={100}>
+              <span style={{ width: `${Math.min(collectedPct, 100)}%` }} />
+            </div>
+            <p className="cs-caption mt-1">{collectedPct}% of {money(d.expected_amount)}</p>
+          </div>
         </div>
-        <Link to="/rent?status=TENANT_CLAIMS_PAID" className="cs-card cs-card-body hover:no-underline">
-          <p className="cs-caption">Claims to verify</p>
-          <p className="cs-kpi mt-1 text-cs-foreground">{d.status_counts.TENANT_CLAIMS_PAID}</p>
-          <p className="cs-caption mt-1">Tenants who say they paid</p>
+        <Link to="/rent?status=TENANT_CLAIMS_PAID" className="cs-card cs-tile">
+          <span className="cs-icon-chip cs-tone-warning" aria-hidden><BadgeCheck size={22} /></span>
+          <div>
+            <p className="cs-caption">Payments to verify</p>
+            <p className="cs-kpi mt-1">{d.status_counts.TENANT_CLAIMS_PAID}</p>
+            <p className="cs-caption mt-1">Tenant says paid</p>
+          </div>
         </Link>
-        <Link to="/rent?status=PENDING" className="cs-card cs-card-body hover:no-underline">
-          <p className="cs-caption">Overdue</p>
-          <p className="cs-kpi mt-1 text-cs-foreground">{d.overdue}</p>
-          <p className="cs-caption mt-1">Past due, no payment or promise</p>
+        <Link to="/rent?status=PENDING" className="cs-card cs-tile">
+          <span className="cs-icon-chip cs-tone-danger" aria-hidden><AlarmClock size={22} /></span>
+          <div>
+            <p className="cs-caption">Overdue</p>
+            <p className="cs-kpi mt-1">{d.overdue}</p>
+            <p className="cs-caption mt-1">Past due date</p>
+          </div>
         </Link>
-        <Link to="/rent?status=PAYMENT_PROMISED" className="cs-card cs-card-body hover:no-underline">
-          <p className="cs-caption">Promises due</p>
-          <p className="cs-kpi mt-1 text-cs-foreground">{d.promises_due}</p>
-          <p className="cs-caption mt-1">Promised date reached</p>
+        <Link to="/rent?status=PAYMENT_PROMISED" className="cs-card cs-tile">
+          <span className="cs-icon-chip cs-tone-info" aria-hidden><CalendarClock size={22} /></span>
+          <div>
+            <p className="cs-caption">Promises due</p>
+            <p className="cs-kpi mt-1">{d.promises_due}</p>
+            <p className="cs-caption mt-1">Promised date reached</p>
+          </div>
         </Link>
       </div>
 
@@ -69,8 +86,8 @@ export default function Overview() {
       </Card>
 
       <div className="mb-6 grid gap-6 lg:grid-cols-[1.6fr_1fr]">
-        <Card title="Payment claims to verify" flush>
-          {d.claims.length === 0 ? <Empty title="Nothing to verify">Claims appear here when a tenant replies "1".</Empty> : (
+        <Card title="Payments to verify" flush>
+          {d.claims.length === 0 ? <Empty title="Nothing to check right now">When a tenant replies "1" on WhatsApp, they show up here.</Empty> : (
             <table className="cs-table">
               <thead><tr><th>Tenant</th><th>Month</th><th>Amount</th><th className="w-40" /></tr></thead>
               <tbody>

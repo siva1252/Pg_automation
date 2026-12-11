@@ -1,7 +1,9 @@
+from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth.models import User
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.core.models import AuditLog
@@ -74,9 +76,37 @@ class TenantApiTests(ApiCase):
         self.assertEqual(self.api.post("/api/tenants/", {**body, "phone": "9111111111", "due_day": 31},
                                        format="json").status_code, 400)
 
-    def test_no_delete_only_deactivate(self):
-        self.assertEqual(self.api.delete(f"/api/tenants/{self.tenant.pk}/").status_code, 405)
+    def test_deactivate_keeps_history(self):
         self.assertEqual(self.api.patch(f"/api/tenants/{self.tenant.pk}/", {"is_active": False}, format="json").status_code, 200)
+        self.assertTrue(RentRecord.objects.filter(tenant=self.tenant).exists())
+
+    def test_only_superuser_can_delete(self):
+        r = self.api.delete(f"/api/tenants/{self.tenant.pk}/")
+        self.assertEqual(r.status_code, 403)
+        self.assertTrue(Tenant.objects.filter(pk=self.tenant.pk).exists())
+
+    def test_superuser_delete_removes_rent_but_keeps_message_log(self):
+        msg = OutboundMessage.objects.create(tenant=self.tenant, to_phone=self.tenant.phone, body="hi",
+                                             message_type=MessageType.MANUAL, scheduled_for=timezone.now(),
+                                             next_attempt_at=timezone.now())
+        self.admin.is_superuser = True
+        self.admin.save()
+        r = self.api.delete(f"/api/tenants/{self.tenant.pk}/")
+        self.assertEqual(r.status_code, 204, r.content)
+        self.assertFalse(Tenant.objects.filter(pk=self.tenant.pk).exists())
+        self.assertFalse(RentRecord.objects.filter(pk=self.record.pk).exists())
+        msg.refresh_from_db()
+        self.assertIsNone(msg.tenant_id)
+        self.assertTrue(AuditLog.objects.filter(action="tenant.deleted", details__name="Ravi Kumar").exists())
+
+    def test_pause_date_must_be_in_the_future(self):
+        url = f"/api/tenants/{self.tenant.pk}/"
+        today = timezone.localdate()
+        self.assertEqual(self.api.patch(url, {"reminders_paused_until": today.isoformat()}, format="json").status_code, 400)
+        r = self.api.patch(url, {"reminders_paused_until": (today + timedelta(days=10)).isoformat()}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["reminders_paused_until"], (today + timedelta(days=10)).isoformat())
+        self.assertEqual(self.api.patch(url, {"reminders_paused_until": None}, format="json").status_code, 200)
 
     def test_search(self):
         self.assertEqual(self.api.get("/api/tenants/", {"q": "ravi"}).json()["count"], 1)
@@ -102,6 +132,24 @@ class PropertyApiTests(ApiCase):
         self.assertEqual(self.api.delete(f"/api/rooms/{self.room.pk}/").status_code, 400)
         listed = {x["id"]: x for x in self.api.get("/api/rooms/").json()["results"]}
         self.assertEqual(listed[room["id"]]["tenants"][0]["name"], "A")
+        self.assertEqual(listed[room["id"]]["room_type"], "SINGLE")   # worked out from 1 bed
+
+    def test_room_types_fix_the_bed_count(self):
+        single = self.api.post("/api/rooms/", {"number": "S1", "room_type": "SINGLE", "capacity": 5}, format="json").json()
+        double = self.api.post("/api/rooms/", {"number": "D1", "room_type": "DOUBLE", "rent_per_bed": "6500"}, format="json").json()
+        hall = self.api.post("/api/rooms/", {"number": "H1", "room_type": "HALL", "capacity": 6}, format="json").json()
+        self.assertEqual((single["capacity"], single["room_type_label"]), (1, "Single"))
+        self.assertEqual((double["capacity"], double["rent_per_bed"]), (2, "6500.00"))
+        self.assertEqual((hall["capacity"], hall["room_type_label"]), (6, "Hall"))
+        self.assertEqual(self.api.post("/api/rooms/", {"number": "H2", "room_type": "HALL", "capacity": 1},
+                                       format="json").status_code, 400)
+
+    def test_cannot_shrink_a_room_below_who_lives_there(self):
+        self.make_tenant("Second", "9000000003")            # room 101 now has 2 tenants
+        r = self.api.patch(f"/api/rooms/{self.room.pk}/", {"room_type": "SINGLE"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("room_type", r.json())
+        self.assertEqual(self.api.patch(f"/api/rooms/{self.room.pk}/", {"room_type": "DOUBLE"}, format="json").status_code, 200)
 
 
 class RentApiTests(ApiCase):

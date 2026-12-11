@@ -19,8 +19,10 @@ export interface PG {
   id: number; name: string; address: string; phone: string; upi_id: string
   room_count: number; bed_count: number; occupied_beds: number; tenant_count: number
 }
+export type RoomType = 'SINGLE' | 'DOUBLE' | 'HALL'
 export interface Room {
-  id: number; number: string; floor: string; capacity: number; notes: string; occupants: number
+  id: number; number: string; room_type: RoomType; room_type_label: string; rent_per_bed: string | null
+  floor: string; capacity: number; notes: string; occupants: number
   tenants: { id: number; name: string }[]
 }
 export type PaymentMethod = 'UPI' | 'CASH' | 'BANK' | 'CARD' | 'OTHER' | ''
@@ -42,6 +44,7 @@ export interface Tenant {
   excluded_from_reminders: boolean
   messages_stopped: boolean
   messages_stopped_at: string | null
+  reminders_paused_until: string | null
   created_at: string
   current_record: number | null
   current_status: RentStatus | null

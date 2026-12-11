@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useNotify } from '@/components/toast'
-import { Badge, Card, Check, ConfirmDialog, Empty, ErrorNote, Field, Modal, PageHeader, Skeleton, Tabs } from '@/components/ui'
+import { Card, Check, ConfirmDialog, Empty, ErrorNote, Field, Modal, PageHeader, Skeleton, Switch, Tabs } from '@/components/ui'
 import { api } from '@/lib/api'
 import type { PG, AutomationSettings, MessageTemplate, Paginated, ReminderStep, TemplateOption } from '@/lib/types'
 
@@ -15,7 +15,7 @@ export default function Settings() {
   const tab = (sp.get('tab') as Tab) || 'schedule'
   return (
     <>
-      <PageHeader title="Settings" description="When reminders go out, what they say, and how replies are handled." />
+      <PageHeader title="Settings" description="PG details, reminder timing and message wording." />
       <div className="mb-6">
         <Tabs value={tab} onChange={(v) => setSp({ tab: v }, { replace: true })}
           items={[{ value: 'pg', label: 'PG details' }, { value: 'schedule', label: 'Reminder schedule' }, { value: 'templates', label: 'Message templates' }, { value: 'automation', label: 'Automation rules' }]} />
@@ -161,41 +161,34 @@ function Schedule() {
 
   if (steps.isLoading) return <Skeleton rows={6} />
   if (steps.error) return <ErrorNote error={steps.error} />
-  const groups: [string, ReminderStep[]][] = [
-    ['Before and after the due date', steps.data!.results.filter((s) => s.trigger === 'DUE_DATE')],
-    ['After a tenant promises a date', steps.data!.results.filter((s) => s.trigger === 'PROMISED_DATE')],
+  const groups: [string, StepDraft['trigger'], ReminderStep[]][] = [
+    ['Around the due date', 'DUE_DATE', steps.data!.results.filter((s) => s.trigger === 'DUE_DATE')],
+    ['After a tenant promises a date', 'PROMISED_DATE', steps.data!.results.filter((s) => s.trigger === 'PROMISED_DATE')],
   ]
   const firstTemplate = templates.data?.results.find((t) => t.key === 'rent_reminder')?.id ?? templates.data?.results[0]?.id ?? 0
 
   return (
     <>
-      <p className="cs-callout cs-callout-info mb-6">
-        Every few minutes the system checks this schedule. Each step goes to a tenant at most once per month. A step is skipped if the
-        rent is already paid, the tenant has claimed payment, or it's more than 12 hours late.
-      </p>
-      <div className="mb-4 flex justify-end">
-        <button className="cs-btn cs-btn-primary" onClick={() => setDraft({ name: '', trigger: 'DUE_DATE', offset_days: 0, send_time: '10:00', template: firstTemplate, is_active: true })}>
-          <Plus size={16} /> Add step
-        </button>
-      </div>
       <div className="space-y-6">
-        {groups.map(([title, items]) => (
-          <Card key={title} title={title} flush>
+        {groups.map(([title, trigger, items]) => (
+          <Card key={title} title={title} flush actions={
+            <button className="cs-btn cs-btn-sm" onClick={() => setDraft({ name: '', trigger, offset_days: 0, send_time: '10:00', template: firstTemplate, is_active: true })}>
+              <Plus size={14} /> Add step
+            </button>}>
             {!items.length ? <Empty title="No steps" /> : (
               <table className="cs-table">
-                <thead><tr><th>When</th><th>Time</th><th>Message</th><th>Active</th><th className="w-24" /></tr></thead>
+                <thead><tr><th>When</th><th>Time</th><th>Message</th><th className="w-24">Active</th><th className="w-28" /></tr></thead>
                 <tbody>
                   {items.map((s) => (
                     <tr key={s.id}>
-                      <td><span className="font-semibold">{describe(s)}</span><div className="cs-caption">{s.name}</div></td>
+                      <td className="font-semibold">{describe(s)}</td>
                       <td className="cs-num">{s.send_time.slice(0, 5)}</td>
                       <td>{s.template_name}</td>
                       <td>
-                        <label className="cs-check"><input type="checkbox" checked={s.is_active} onChange={() => toggle.mutate(s)} aria-label={`Active: ${s.name}`} />
-                          <span>{s.is_active ? <Badge tone="success">On</Badge> : <Badge>Off</Badge>}</span></label>
+                        <Switch checked={s.is_active} onChange={() => toggle.mutate(s)} label={`Active: ${describe(s)}`} disabled={toggle.isPending} />
                       </td>
                       <td>
-                        <div className="flex justify-end gap-1">
+                        <div className="flex justify-end gap-2">
                           <button className="cs-btn cs-btn-sm cs-icon-btn" aria-label={`Edit ${s.name}`} onClick={() => setDraft({ ...s, send_time: s.send_time.slice(0, 5) })}><Pencil size={14} /></button>
                           <button className="cs-btn cs-btn-sm cs-icon-btn cs-btn-danger" aria-label={`Delete ${s.name}`} onClick={() => setDel(s)}><Trash2 size={14} /></button>
                         </div>
@@ -341,7 +334,7 @@ function Templates() {
           </Card>
 
           <Card title="Reply options" actions={<button type="button" className="cs-btn cs-btn-sm" onClick={() => setD({ ...d, options: [...d.options, { id: '', title: '' }] })}><Plus size={14} /> Option</button>}>
-            <p className="cs-muted mb-3">Shown as numbered choices now, and as tap buttons on the Meta API later. Keep the ids <code>PAID</code> and <code>MORE_TIME</code>: replies are matched on them.</p>
+            <p className="cs-muted mb-3">Shown to tenants as numbered choices. Keep the ids <code>PAID</code> and <code>MORE_TIME</code>.</p>
             {!d.options.length ? <p className="cs-caption">No options. This template is plain text.</p> : (
               <div className="space-y-2">
                 {d.options.map((o, i) => (

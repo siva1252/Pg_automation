@@ -27,10 +27,10 @@ export const currentMonth = () => today().slice(0, 7)
 type Tone = 'success' | 'warning' | 'info' | 'danger' | 'neutral'
 
 export const RENT_STATUS: Record<RentStatus, { label: string; tone: Tone }> = {
-  PENDING: { label: 'Pending', tone: 'info' },
-  NO_RESPONSE: { label: 'No response', tone: 'danger' },
-  TENANT_CLAIMS_PAID: { label: 'Claims paid', tone: 'warning' },
-  PAYMENT_PROMISED: { label: 'Promised', tone: 'info' },
+  PENDING: { label: 'Not paid yet', tone: 'info' },
+  NO_RESPONSE: { label: 'No reply', tone: 'danger' },
+  TENANT_CLAIMS_PAID: { label: 'Says paid · check', tone: 'warning' },
+  PAYMENT_PROMISED: { label: 'Will pay later', tone: 'info' },
   PAID: { label: 'Paid', tone: 'success' },
 }
 

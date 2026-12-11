@@ -7,6 +7,7 @@ import { ConnectionBadge } from '@/components/StatusBadges'
 import { useNotify } from '@/components/toast'
 import { Badge, Card, ConfirmDialog, ErrorNote, Field, PageHeader, Skeleton } from '@/components/ui'
 import { api } from '@/lib/api'
+import { BRAND } from '@/lib/brand'
 import { dateTime, phone } from '@/lib/format'
 import type { WhatsAppStatus } from '@/lib/types'
 
@@ -19,7 +20,7 @@ export default function WhatsApp() {
   const notify = useNotify()
   const q = useQuery({ queryKey: ['wa-status'], queryFn: () => api<WhatsAppStatus>('/whatsapp/status/'), refetchInterval: 3000 })
   const [confirmLogout, setConfirmLogout] = useState(false)
-  const [test, setTest] = useState({ phone: '', text: 'Test message from PG Rent Automation.' })
+  const [test, setTest] = useState({ phone: '', text: `Test message from ${BRAND.name}.` })
 
   const command = useMutation({
     mutationFn: (c: Command) => api('/whatsapp/control/', { method: 'POST', body: { command: c } }),
@@ -45,13 +46,11 @@ export default function WhatsApp() {
 
   return (
     <>
-      <PageHeader title="WhatsApp" description="Connection, automation and test messages." />
+      <PageHeader title="WhatsApp" description="Link the PG phone and turn reminders on or off." />
 
       {s.provider !== 'meta' && (
         <p className="cs-callout mb-6">
-          <strong>Unofficial integration.</strong> {PROVIDER_LABEL[s.provider] ?? s.provider} links to WhatsApp the way WhatsApp Web does. WhatsApp can restrict or ban numbers
-          that use unofficial clients for automated messages. Use a dedicated number, message only tenants who agreed to it, and keep
-          volumes low. Move to the official Meta Cloud API for production.
+          Use a separate WhatsApp number for the PG and message only tenants who agreed to it. This keeps the number safe from being blocked.
         </p>
       )}
       {!s.worker_online && s.provider !== 'meta' && (
@@ -67,7 +66,7 @@ export default function WhatsApp() {
 
       <div className="mb-6 grid gap-6 lg:grid-cols-2">
         <Card title="Connection" actions={<ConnectionBadge status={s.status} label={s.status_label} />}>
-          <dl className="grid grid-cols-[150px_1fr] gap-y-2">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
             <dt className="cs-muted">Provider</dt><dd>{PROVIDER_LABEL[s.provider] ?? s.provider}</dd>
             <dt className="cs-muted">Linked number</dt><dd className="cs-num">{s.phone_number ? phone(s.phone_number) : '-'}{s.push_name && <span className="cs-caption"> · {s.push_name}</span>}</dd>
             <dt className="cs-muted">Last connected</dt><dd>{dateTime(s.last_connected_at)}</dd>
@@ -92,10 +91,9 @@ export default function WhatsApp() {
                 : <span className="cs-caption px-6 text-center">{s.status === 'AWAITING_QR' || s.status === 'CONNECTING' ? 'Waiting for a QR code…' : 'Press Connect to show a QR code.'}</span>}
             </div>
             <ol className="cs-muted list-decimal space-y-2 pl-4">
-              <li>Press <strong>Connect</strong>. A QR code appears here in a few seconds.</li>
-              <li>On the PG's phone open WhatsApp → <strong>Settings → Linked devices → Link a device</strong>.</li>
-              <li>Scan the code. The session is saved, so restarts reconnect without scanning.</li>
-              <li>Open WhatsApp on that phone at least every 14 days, or linked devices get logged out.</li>
+              <li>Press <strong>Connect</strong>.</li>
+              <li>On the PG's phone: WhatsApp → <strong>Linked devices → Link a device</strong>.</li>
+              <li>Scan the QR code. Done.</li>
             </ol>
           </div>
         </Card>
@@ -109,10 +107,7 @@ export default function WhatsApp() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Automation" actions={!s.automation_enabled ? <Badge>Off</Badge> : s.automation_paused ? <Badge tone="warning">Paused</Badge> : <Badge tone="success">On</Badge>}>
-          <p className="cs-muted">
-            <strong>Off:</strong> no reminders are created. <strong>Paused:</strong> queued reminders wait and are checked again when
-            you resume. Old ones are skipped, never sent as a backlog.
-          </p>
+          <p className="cs-muted">When on, reminders go out to tenants automatically on schedule.</p>
           <div className="mt-4 flex flex-wrap gap-2">
             {!s.automation_enabled ? (
               <button className="cs-btn cs-btn-primary" disabled={automation.isPending} onClick={() => automation.mutate('enable')}>Enable automation</button>

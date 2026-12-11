@@ -3,17 +3,19 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useNotify } from '@/components/toast'
+import { MessageModePicker } from '@/components/MessageModePicker'
 import { Check, Field, Modal } from '@/components/ui'
 import { api, ApiError } from '@/lib/api'
 import { today } from '@/lib/format'
+import { messageModeOf, messageModePatch, type MessageMode } from '@/lib/messageMode'
 import type { Paginated, Room, Tenant } from '@/lib/types'
 
 type Draft = Pick<Tenant, 'name' | 'phone' | 'email' | 'monthly_rent' | 'due_day' | 'joined_on' | 'is_active'
-  | 'whatsapp_consent' | 'automation_enabled' | 'excluded_from_reminders'> & { room: number | '' }
+  | 'whatsapp_consent' | 'automation_enabled' | 'excluded_from_reminders' | 'messages_stopped' | 'reminders_paused_until'> & { room: number | '' }
 
 const EMPTY: Draft = {
   name: '', phone: '', email: '', room: '', monthly_rent: '', due_day: 5, joined_on: today(), is_active: true,
-  whatsapp_consent: false, automation_enabled: true, excluded_from_reminders: false,
+  whatsapp_consent: false, automation_enabled: true, excluded_from_reminders: false, messages_stopped: false, reminders_paused_until: null,
 }
 
 export function TenantForm({ tenant, onClose, onSaved }: { tenant?: Tenant; onClose: () => void; onSaved?: (t: Tenant) => void }) {
@@ -21,10 +23,13 @@ export function TenantForm({ tenant, onClose, onSaved }: { tenant?: Tenant; onCl
   const rooms = useQuery({ queryKey: ['rooms'], queryFn: () => api<Paginated<Room>>('/rooms/', { params: { page_size: 500 } }) })
   const [d, setD] = useState<Draft>(EMPTY)
   const [errors, setErrors] = useState<Record<string, string>>({})
+  // Kept separately so "Pause until a date" stays selected while the date is being picked.
+  const [mode, setMode] = useState<MessageMode>(tenant ? messageModeOf(tenant) : 'auto')
+  const [until, setUntil] = useState(tenant?.reminders_paused_until ?? '')
   useEffect(() => {
     if (tenant) {
-      const { name, phone, email, room, monthly_rent, due_day, joined_on, is_active, whatsapp_consent, automation_enabled, excluded_from_reminders } = tenant
-      setD({ name, phone, email, room, monthly_rent, due_day, joined_on, is_active, whatsapp_consent, automation_enabled, excluded_from_reminders })
+      const { name, phone, email, room, monthly_rent, due_day, joined_on, is_active, whatsapp_consent, automation_enabled, excluded_from_reminders, messages_stopped, reminders_paused_until } = tenant
+      setD({ name, phone, email, room, monthly_rent, due_day, joined_on, is_active, whatsapp_consent, automation_enabled, excluded_from_reminders, messages_stopped, reminders_paused_until })
     }
   }, [tenant])
 
@@ -43,6 +48,11 @@ export function TenantForm({ tenant, onClose, onSaved }: { tenant?: Tenant; onCl
     },
   })
   const up = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }))
+  // A new tenant's rent starts from the room's usual rent per bed (still editable).
+  const pickRoom = (id: number | '') => {
+    const room = rooms.data?.results.find((r) => r.id === id)
+    setD((x) => ({ ...x, room: id, monthly_rent: !tenant && room?.rent_per_bed ? String(Math.round(Number(room.rent_per_bed))) : x.monthly_rent }))
+  }
   const submit = (e: FormEvent) => { e.preventDefault(); setErrors({}); save.mutate() }
   const noRooms = rooms.data && rooms.data.results.length === 0
 
@@ -63,11 +73,11 @@ export function TenantForm({ tenant, onClose, onSaved }: { tenant?: Tenant; onCl
             <input id="t-phone" className="cs-input" type="tel" required value={d.phone} onChange={(e) => up('phone', e.target.value)} />
           </Field>
           <Field label="Room" htmlFor="t-room" error={errors.room}>
-            <select id="t-room" className="cs-input" required value={d.room} onChange={(e) => up('room', e.target.value ? Number(e.target.value) : '')}>
+            <select id="t-room" className="cs-input" required value={d.room} onChange={(e) => pickRoom(e.target.value ? Number(e.target.value) : '')}>
               <option value="">Select a room</option>
               {rooms.data?.results.map((r) => {
                 const full = r.occupants >= r.capacity && r.id !== tenant?.room
-                return <option key={r.id} value={r.id} disabled={full}>Room {r.number} · {r.occupants}/{r.capacity} beds{full ? ' (full)' : ''}</option>
+                return <option key={r.id} value={r.id} disabled={full}>Room {r.number} · {r.room_type_label} · {r.occupants}/{r.capacity} beds{full ? ' (full)' : ''}</option>
               })}
             </select>
           </Field>
@@ -85,13 +95,14 @@ export function TenantForm({ tenant, onClose, onSaved }: { tenant?: Tenant; onCl
           </Field>
           <div className="space-y-3 border-t border-cs-border pt-4 sm:col-span-2">
             <Check label="Tenant agreed to WhatsApp messages" checked={d.whatsapp_consent} onChange={(v) => up('whatsapp_consent', v)}
-              help="Required for any reminder or manual message. Tenants can opt out by replying STOP." />
-            <Check label="Automatic reminders" checked={d.automation_enabled} onChange={(v) => up('automation_enabled', v)}
-              help="Turn off to stop reminders for this tenant only." />
-            <Check label="Exclude from reminders" checked={d.excluded_from_reminders} onChange={(v) => up('excluded_from_reminders', v)}
-              help="For example, pays in advance or asked not to be contacted." />
+              help="Needed before any WhatsApp message is sent to them." />
+            <div>
+              <span className="cs-label">WhatsApp messages</span>
+              <MessageModePicker value={mode} until={until} onChange={(m, u) => { setMode(m); setUntil(u); setD((x) => ({ ...x, ...messageModePatch(m, u) })) }} />
+              {errors.reminders_paused_until && <p className="cs-error">{errors.reminders_paused_until}</p>}
+            </div>
             {tenant && <Check label="Still living here" checked={d.is_active} onChange={(v) => up('is_active', v)}
-              help="Untick when the tenant moves out. History is kept; no new rent or messages." />}
+              help="Untick when the tenant moves out. Their history is kept." />}
           </div>
         </form>
       )}

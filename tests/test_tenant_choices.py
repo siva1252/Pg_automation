@@ -186,6 +186,42 @@ class StopSwitchTests(BaseCase):
 
 
 # ---------------------------------------------------------------------- admin says "not received"
+class PauseRemindersTests(BaseCase):
+    """"Skip this month" / "pause until a date": no reminders before the date, then they restart by themselves."""
+
+    def at(self, day):
+        return mock.patch("django.utils.timezone.now", return_value=datetime.combine(day, time(10, 5), tzinfo=IST))
+
+    def test_no_reminder_while_paused(self):
+        self.tenant.reminders_paused_until = self.today + timedelta(days=1)
+        self.tenant.save()
+        with self.at(self.today):
+            self.assertEqual(dispatch_due_reminders(), 0)
+
+    def test_reminders_restart_on_the_date(self):
+        self.tenant.reminders_paused_until = self.today
+        self.tenant.save()
+        with self.at(self.today):
+            self.assertGreater(dispatch_due_reminders(), 0)
+
+    def test_queued_reminder_skipped_if_paused_later(self):
+        with self.at(self.today):
+            self.assertGreater(dispatch_due_reminders(), 0)
+        msg = OutboundMessage.objects.filter(tenant=self.tenant).exclude(message_type=MessageType.AUTO_REPLY).first()
+        self.tenant.reminders_paused_until = self.today + timedelta(days=20)
+        self.tenant.save()
+        with self.at(self.today):
+            self.assertEqual(svc.process_outbound(msg.pk, self.provider), OutboundStatus.SKIPPED)
+        self.assertEqual(self.provider.sent, [])
+
+    def test_paused_tenant_still_gets_replies_and_manual_messages(self):
+        self.tenant.reminders_paused_until = self.today + timedelta(days=5)
+        self.tenant.save()
+        self.run_inbound("1")
+        self.assertTrue(auto_replies(self.tenant))
+        control.send_manual_message(self.tenant, "hello", None)
+
+
 class ClaimRejectedTests(BaseCase):
     def setUp(self):
         super().setUp()

@@ -27,10 +27,28 @@ class PG(models.Model):
         return self.name
 
 
+class RoomType(models.TextChoices):
+    SINGLE = "SINGLE", "Single"
+    DOUBLE = "DOUBLE", "Double"
+    HALL = "HALL", "Hall"
+
+
+# Single and Double have a fixed bed count; a Hall's beds are set by the admin.
+FIXED_BEDS = {RoomType.SINGLE: 1, RoomType.DOUBLE: 2}
+
+
+def type_for_beds(beds: int) -> str:
+    return RoomType.SINGLE if beds <= 1 else RoomType.DOUBLE if beds == 2 else RoomType.HALL
+
+
 class Room(models.Model):
     pg = models.ForeignKey(PG, on_delete=models.CASCADE, related_name="rooms", blank=True)
     number = models.CharField(max_length=20)
+    # Left empty, it is worked out from the bed count on save (1 = Single, 2 = Double, more = Hall).
+    room_type = models.CharField(max_length=10, choices=RoomType.choices, blank=True)
     capacity = models.PositiveSmallIntegerField(default=1)
+    rent_per_bed = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
+                                       help_text="Usual monthly rent for one bed; pre-fills new tenants.")
 
     floor = models.CharField(max_length=30, blank=True)
     notes = models.CharField(max_length=200, blank=True)
@@ -42,6 +60,10 @@ class Room(models.Model):
     def save(self, *args, **kwargs):
         if not self.pg_id:
             self.pg = PG.load()
+        if not self.room_type:
+            self.room_type = type_for_beds(self.capacity)
+        if self.room_type in FIXED_BEDS:
+            self.capacity = FIXED_BEDS[self.room_type]
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -77,6 +99,11 @@ class Tenant(models.Model):
         default=False, help_text="Stop all WhatsApp messages to this tenant (reminders and automatic replies)."
     )
     messages_stopped_at = models.DateTimeField(null=True, blank=True)
+    # Temporary pause: no reminders before this date, then they restart on their own
+    # (e.g. "skip this month" = the 1st of next month). Automatic replies still work.
+    reminders_paused_until = models.DateField(
+        null=True, blank=True, help_text="No reminders before this date; they restart automatically on it."
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
 

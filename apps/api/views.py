@@ -137,8 +137,9 @@ class RoomViewSet(viewsets.ModelViewSet):
 
 
 class TenantViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin,
-                    mixins.UpdateModelMixin, viewsets.GenericViewSet):
-    """No delete on purpose: deactivate instead, so rent history and audit stay intact."""
+                    mixins.UpdateModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
+    """Prefer "moved out" (is_active=False): it keeps rent history. Deleting erases the tenant's rent
+    records too, so only a superuser can do it; WhatsApp message logs are kept (tenant set to empty)."""
 
     serializer_class = s.TenantSerializer
 
@@ -227,9 +228,21 @@ class TenantViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cre
         # Create the current month's rent record right away so the tenant shows up in rent review.
         rent.ensure_records_for_month()
 
+    def destroy(self, request, *args, **kwargs):
+        if not request.user.is_superuser:
+            return Response({"detail": "Only the owner account can delete a tenant. Mark them as moved out instead."},
+                            status=403)
+        return super().destroy(request, *args, **kwargs)
+
+    def perform_destroy(self, instance):
+        audit("tenant.deleted", instance, actor=self.request.user, name=instance.name, phone=instance.phone,
+              rent_records=instance.rent_records.count())
+        instance.delete()
+
     def perform_update(self, serializer):
         before = {f: getattr(serializer.instance, f)
-                  for f in ("whatsapp_consent", "messages_stopped", "is_active", "monthly_rent")}
+                  for f in ("whatsapp_consent", "messages_stopped", "excluded_from_reminders",
+                            "reminders_paused_until", "is_active", "monthly_rent")}
         tenant = serializer.save()
         changes = {f: [str(v), str(getattr(tenant, f))] for f, v in before.items() if getattr(tenant, f) != v}
         audit("tenant.updated", tenant, actor=self.request.user, **changes)

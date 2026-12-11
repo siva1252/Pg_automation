@@ -11,10 +11,10 @@ import { date, money, monthLabel } from '@/lib/format'
 import type { Paginated, RentCounts, RentRecord } from '@/lib/types'
 
 const TABS = [
-  { value: 'TENANT_CLAIMS_PAID', label: 'Claims paid' },
-  { value: 'PAYMENT_PROMISED', label: 'Promised' },
-  { value: 'PENDING', label: 'Pending' },
-  { value: 'NO_RESPONSE', label: 'No response' },
+  { value: 'TENANT_CLAIMS_PAID', label: 'Says paid · check' },
+  { value: 'PAYMENT_PROMISED', label: 'Will pay later' },
+  { value: 'PENDING', label: 'Not paid yet' },
+  { value: 'NO_RESPONSE', label: 'No reply' },
   { value: 'PAID', label: 'Paid' },
   { value: 'ALL', label: 'All' },
 ] as const

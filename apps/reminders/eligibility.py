@@ -38,6 +38,9 @@ def tenant_block_reason(tenant) -> str:
         return "Tenant is excluded from reminders."
     if not tenant.automation_enabled:
         return "Automation is disabled for this tenant."
+    paused = tenant.reminders_paused_until
+    if paused and timezone.localdate() < paused:
+        return f"Reminders are paused until {paused:%d-%m-%Y}."
     return ""
 
 
